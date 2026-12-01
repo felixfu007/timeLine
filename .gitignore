@@ -25,3 +25,6 @@ replay_pid*
 
 # Kotlin Gradle plugin data, see https://kotlinlang.org/docs/whatsnew20.html#new-directory-for-kotlin-data-in-gradle-projects
 .kotlin/
+# Play upload artifacts (.aab + mapping.txt) — kept locally, never committed
+/.local-builds/
+*.aab

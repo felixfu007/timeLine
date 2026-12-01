@@ -24,18 +24,34 @@ val keystoreProperties = Properties().apply {
 }
 val hasReleaseSigningConfig = keystorePropertiesFile.exists()
 
+// An unsigned .aab is never useful (Play rejects it), so unlike assembleRelease, bundleRelease
+// fails fast when the signing config is missing instead of silently producing one.
+gradle.taskGraph.whenReady {
+    if (!hasReleaseSigningConfig && allTasks.any { it.name == "bundleRelease" }) {
+        throw GradleException(
+            "bundleRelease needs android/keystore.properties (storeFile, storePassword, " +
+                "keyAlias, keyPassword) — see .claude/skills/release/SKILL.md"
+        )
+    }
+}
+
 android {
     namespace = "com.timeline.onthisday"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.timeline.onthisday"
+        // Google Play package name — permanently bound on first upload, never change it.
+        // Deliberately differs from `namespace` (the Kotlin/R package, which can stay as-is):
+        // the old "com.timeline" prefix is a domain we don't own, so the Play identity uses
+        // the owner's GitHub Pages domain instead (decided 2026-12-01, docs/release.md).
+        applicationId = "io.github.felixfu007.onthisday"
         // minSdk 26 chosen so java.time (LocalDate/Instant) can be used directly for
         // month/day/cache-timestamp handling without needing core library desugaring.
         minSdk = 26
-        targetSdk = 35
-        versionCode = 2
-        versionName = "0.8.0"
+        // Play requires new apps/updates to target API 36+ (answer/11926878, read 2026-12-01).
+        targetSdk = 36
+        versionCode = 3
+        versionName = "0.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -53,7 +69,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 + resource shrinking on from the first Play release (cheapest time to turn
+            // them on — see docs/google-play-publishing-playbook.md §4.3). Always cold-start
+            // smoke test a *release* build after touching dependencies: R8-only crashes don't
+            // show up in debug.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

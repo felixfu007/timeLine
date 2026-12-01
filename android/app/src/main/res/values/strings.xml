@@ -43,7 +43,7 @@
     <!-- Widget 外觀自訂（2026-07-30）：預設色票（背景淺色系／文字深色系／框線中性色系），非自由調色盤 -->
     <string name="settings_widget_appearance_section_title">Widget 外觀</string>
     <string name="settings_widget_appearance_preview_label">預覽</string>
-    <string name="settings_widget_appearance_preview_text">【1969】范例歷史事件文字</string>
+    <string name="settings_widget_appearance_preview_text">【1969】範例歷史事件文字</string>
     <string name="settings_widget_background_color_label">背景色</string>
     <string name="settings_widget_text_color_label">文字色</string>
     <string name="settings_widget_border_color_label">框線色</string>
