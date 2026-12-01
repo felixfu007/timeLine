@@ -6,7 +6,7 @@
 
 | 日期 | 決策 | 值 | 決定者 |
 | --- | --- | --- | --- |
-| 2026-12-01 | 開發者帳號 | 個人帳號，2026-10-01 建立，已完成身分驗證，帳號下已有一款正式版 App。2023-11-13 後建立 → 預期適用「≥12 人連續 opt-in ≥14 天」，**以 Dashboard 顯示為準** | 使用者 |
+| 2026-12-01 | 開發者帳號 | 個人帳號，2026-10-01 建立，已完成身分驗證，帳號下已有一款正式版 App。2023-11-13 後建立 → **Dashboard 確認（2026-12-01）：本 App 須先完成封閉測試（≥12 人連續 opt-in ≥14 天）再申請正式版**；帳號下已有正式版 App 不豁免 | 使用者 |
 | 2026-12-01 | package name（applicationId，**上傳後永久不可改**） | `io.github.felixfu007.onthisday`（舊的 `com.timeline.onthisday` 使用非自有網域，僅保留為 Kotlin `namespace`） | 使用者（依 AI 建議） |
 | 2026-12-01 | 封閉測試招募 | 使用者盡量找真人，目標 15 人以上（親友、同事） | 使用者 |
 | 2026-12-01 | 聯絡 email（商店頁公開） | afuworkshop007@gmail.com | 使用者 |
@@ -56,3 +56,12 @@ cd android && ./gradlew testDebugUnitTest bundleRelease assembleRelease
 | 0.9.0 | 3 | commit「release prep: Google Play 0.9.0」（見 git log） | `4874a244a8e0f5bd244d26c6cd2d03471dacb93d8e0700c74cfdd377e562a9d4` | 6,732,859 B | 36（compileSdk 36，minSdk 26） | INTERNET；WorkManager 合併：WAKE_LOCK、ACCESS_NETWORK_STATE、RECEIVE_BOOT_COMPLETED、FOREGROUND_SERVICE；DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION（AndroidX 自動產生） | `37:9A:5C:C3:C8:A5:C1:F6:99:F2:B0:E5:A9:DF:CE:18:55:5F:75:C4:89:DC:29:22:37:8B:BF:8B:A4:44:FD:6D` | 尚未上傳 |
 
 0.9.0-3 驗證（2026-12-01）：單元測試全過；release APK 在 API 34 模擬器冷啟動，列表／詳情／設定正常、crash buffer 為空（R8 + 資源縮減開啟）。mapping.txt SHA-256 `e2b5e6349eb8dc82122a27934bd4b3fd2d6ae7ee87425d44dd8c33a6650dba53`。產物在 `.local-builds/0.9.0-3/`。
+
+## 廣告決策（2026-12-01，使用者決定）
+
+- App **會加 Google AdMob 廣告**（使用者已有 AdMob 帳號）。廣告只放 App 內頁面，主畫面小工具不放（Widget 不能顯示廣告）。
+- 時程採「方案 A」：0.9.0（無廣告 SDK）先進內部／封閉測試，讓 14 天起算；**封閉測試期間**推出含 AdMob 的版本，申請正式版存取權前，測試軌道上已是含廣告的版本。
+- 使用者決定：**Console 各表單一開始就以「含廣告」的最終狀態填寫**（廣告宣告＝是、Data safety 依 AdMob 揭露、廣告 ID＝是），隱私權政策與商店文案同步改為含 AdMob 版本。上方「Data safety 申報：方案 A（不蒐集）」因此**作廢**。
+  - 已知風險（已告知使用者）：0.9.0 實際不含廣告 SDK，屬「多報」；官方要求「準確宣告」但未明文處理預先宣告。廣告 ID 宣告＝是而 0.9.0 manifest 無 AD_ID 權限，Console 可能於上傳時報不一致 → 屆時於 manifest 先宣告 `com.google.android.gms.permission.AD_ID` 並重建（versionCode 3 尚未上傳，可沿用）。
+- Data safety 依 https://developers.google.com/admob/android/privacy/play-data-disclosure （SDK 25.5.0，2026-12-01 讀）：IP 位址→大概位置、App 互動、診斷資訊（當機記錄／診斷）、裝置或其他 ID；皆「蒐集且分享」，用途：廣告或行銷、分析、詐欺防範／安全性與法規遵循；傳輸加密＝是。**SDK 升級時重查。**
+- 歐洲（EEA／英國／瑞士）：UMP 同意訊息發布並驗證前，正式版不開放這些國家。

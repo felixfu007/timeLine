@@ -2,7 +2,7 @@
 
 > 貼到 Play Console「成長 → 商店呈現 → 主要商店資訊」（Grow users → Store presence → Main store listing）。
 > 預設語言：中文（台灣）zh-TW；另加 English (United States) en-US、中文（簡體）zh-CN。
-> 原則（playbook §6）：不寫「離線」「零資料」等日後可能不實的字眼；不用 Wikipedia 商標當名稱或圖示；末段保留來源與非官方聲明，不得因字數刪除。
+> 原則（playbook §6）：不寫「離線」「零資料」「無廣告」等日後可能不實的字眼（**使用者 2026-12-01 告知之後會加廣告**）；不用 Wikipedia 商標當名稱或圖示；末段保留來源與非官方聲明，不得因字數刪除。
 > App 介面目前只有繁體中文與英文：簡中商店頁已誠實註明這點。
 
 字數上限：名稱 ≤ 30、簡短說明 ≤ 80、完整說明 ≤ 4000（以 Console 計數為準）。
@@ -39,8 +39,8 @@
 ・繁體中文／English 介面，可在 App 內切換
 
 【隱私】
-・無帳號、無登入、無廣告、無分析追蹤
-・只需要網路權限，用來向 Wikipedia 取得事件資料
+・無帳號、無登入
+・含 Google AdMob 廣告（只出現在 App 內頁面，不在主畫面小工具上）；廣告相關資料處理請見隱私權政策
 ・設定與快取只存在你的手機上
 
 【使用方式】
@@ -82,8 +82,8 @@ FEATURES
 • English and Traditional Chinese interface, switchable in the app
 
 PRIVACY
-• No account, no sign-in, no ads, no analytics
-• Only the Internet permission is used, to fetch events from Wikipedia
+• No account, no sign-in
+• Contains Google AdMob ads (inside the app only, never on the widget); see the privacy policy for how ad data is handled
 • Your settings and cached events stay on your device
 
 HOW TO ADD THE WIDGET
@@ -125,8 +125,8 @@ Event content comes from Wikipedia and is used under the CC BY-SA license, with 
 ・界面语言：繁体中文、English（暂不提供简体中文界面）
 
 【隐私】
-・无账号、无登录、无广告、无统计追踪
-・只需要网络权限，用于从 Wikipedia 获取事件数据
+・无账号、无登录
+・含 Google AdMob 广告（只出现在应用内页面，不在主屏幕小组件上）；广告相关数据处理请见隐私政策
 ・设置与缓存只保存在你的手机上
 
 【使用方法】

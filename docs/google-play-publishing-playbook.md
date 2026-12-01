@@ -229,7 +229,7 @@ flowchart TD
 1. 開 https://play.google.com/console → 首頁「建立應用程式」（Create app）。
 2. 填：App 名稱（上限 30 字元，全形半形都以字元計）；預設語言；類型選「應用程式」（App）或「遊戲」（Game）；「免費」（Free）；聯絡 email（公開）；勾選開發人員計畫政策、美國出口法規聲明、**Play App Signing 條款**。
 3. 按「建立應用程式」。截圖 Dashboard。
-- 註：官方頁說 package name 在建立時決定、永久固定；實際上由第一個上傳的 bundle 決定（兩種說法並存，**以 Console 畫面為準**；做法上都要先定案）。
+- 註：**2026-12-01 實測：「建立應用程式」頁面已有必填的「套件名稱」欄位（含「檢查是否可用」按鈕），按下建立即綁定**。請 AI 在使用者按「建立」前先核對截圖中的套件名稱與 `aapt2 dump badging` 結果一致。
 
 **步驟 B：應用程式內容（App content）**
 位置：左側「監控與改善」→「政策與計畫」→「應用程式內容」（Monitor and improve → Policy and programs → App content；`官方` answer/9859455，名稱以畫面為準）。**官方規定：「目標對象和內容」之前，要先完成「廣告」、「App 存取權」、「隱私權政策」三項**（`官方`）。
