@@ -73,6 +73,7 @@ cd android && ./gradlew testDebugUnitTest bundleRelease assembleRelease
 - 使用者決定：**Console 各表單一開始就以「含廣告」的最終狀態填寫**（廣告宣告＝是、Data safety 依 AdMob 揭露、廣告 ID＝是），隱私權政策與商店文案同步改為含 AdMob 版本。上方「Data safety 申報：方案 A（不蒐集）」因此**作廢**。
   - 已知風險（已告知使用者）：0.9.0 實際不含廣告 SDK，屬「多報」；官方要求「準確宣告」但未明文處理預先宣告。廣告 ID 宣告＝是而 0.9.0 manifest 無 AD_ID 權限，Console 可能於上傳時報不一致 → 屆時於 manifest 先宣告 `com.google.android.gms.permission.AD_ID` 並重建（versionCode 3 尚未上傳，可沿用）。
 - Data safety 依 https://developers.google.com/admob/android/privacy/play-data-disclosure （SDK 25.5.0，2026-12-01 讀）：IP 位址→大概位置、App 互動、診斷資訊（當機記錄／診斷）、裝置或其他 ID；皆「蒐集且分享」，用途：廣告或行銷、分析、詐欺防範／安全性與法規遵循；傳輸加密＝是。**SDK 升級時重查。**
+  - 2026-12-02 重查（分支 `toolchain/kotlin-ads25`，實際升到 play-services-ads 25.5.0／UMP 4.0.0）：揭露頁標示 2026-12-01 更新，並明列適用 25.5.0。四類資料（IP 位址、使用者與產品互動、診斷資訊、裝置與帳戶 ID）及三項用途（廣告、分析、詐欺防範）**都沒有變化**，Console 不需要修改。這次 SDK 新增傳遞相依 `com.google.android.play:hsdp`（manifest 多一個 `HsdpShimActivity`，以及對 `com.android.vending` 的 `<queries>`），權限清單不變。另外，揭露頁現在把此 SDK 標為「Legacy／maintenance mode」，建議改用 GMA Next-Gen SDK（之後再評估，不在本次範圍）。
 - 歐洲（EEA／英國／瑞士）：UMP 同意訊息發布並驗證前，正式版不開放這些國家。
 
 ## 封閉測試招募（2026-12-02 擬稿）

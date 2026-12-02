@@ -7,6 +7,23 @@
 
 ---
 
+## T. 工具鏈升級追加項（branch `toolchain/kotlin-ads25`，2026-12-02）
+
+此分支：Kotlin 2.0.21→2.3.21、KSP 2.0.21-1.0.28→2.3.11（KSP2）、Hilt 2.52→2.58、Room 2.6.1→2.8.5、R8 改用 8.13.19（AGP 8.10.1 不變）、play-services-ads 24.8.0→25.5.0、UMP 3.2.0→4.0.0、banner 改用 `getLargeAnchoredAdaptiveBannerAdSize`。版號仍是 5／0.10.1。上面 0.4 的 B 建置改從這個分支建（`git rev-parse --short HEAD` 對到分支頂端），其餘 Phase A／B／C 全部照做；下列是**額外**要看的地方。撰寫時沒有執行 adb，以下皆未驗證。
+
+靜態結果（建置時已確認，裝置上不用重做）：release APK 權限與 0.10.1 完全相同（9 個 uses-permission 加上 DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION 的 permission 與 uses-permission），含 `RECEIVE_BOOT_COMPLETED`。合併後的 manifest 只多兩項，都來自 ads 25.5.0 新的傳遞相依 `com.google.android.play:hsdp:2.0.1`：`<queries><package android:name="com.android.vending"/>` 與 `com.google.android.play.core.hsdp.service.HsdpShimActivity`（exported=false、透明主題）。Room 的 identity hash 與 schema 版本（2）在新舊版的 dex 中完全相同。
+
+| 步驟 | 操作 | 通過條件 |
+|---|---|---|
+| T.1 從 0.10.1 原地更新（**不 uninstall**）| 先用 312a06e 建出的 B 版（同一把簽章）安裝，同意 UMP、讓列表快取、放好 Widget、觸發一次插頁；再 `"$ADB" install -r` 本分支的 B 版。之後開飛航模式並冷啟動 | 沒有 crash（特別是 Room `cannot verify the data integrity`／`IllegalStateException`）；離線時列表**直接顯示舊快取**（代表 DB 沒被清掉，不是靠 destructive fallback 重建）；Widget 持續輪播、`jobs` 仍有兩個 job；UMP 不會重新跳表單；距上次插頁的 3 分鐘間隔仍然有效（SharedPreferences 保留）|
+| T.2 KSP2 產生的程式碼經 R8 8.13 後仍可用 | Phase B 1.1–1.3 與第 8 節照做；另外 `pm clear` 後在有網路時冷啟動（強制重新抓取與解析 JSON）→ 進入詳情 | `crash` 沒有輸出（尤其是 Hilt／Moshi／Room 產生的類別出現 ClassNotFound、NoSuchMethod）；詳情頁有摘要，也有「延伸閱讀」連結（`content_urls` 有解析到）；兩個 Worker 都是 `SUCCESS`，沒有 `Could not create Worker` |
+| T.3 Large anchored banner 的高度 | 4.1–4.3、4.5、4.6 照做，另外記錄列表頁 banner 的高度：`"$ADB" shell dumpsys activity top \| grep -A3 AdView`（bounds）；和 0.10.1 對照 | 高度可能比 0.10.1 高（新版 API 由 SDK 決定高度），這是預期行為。最後一筆列表項目與詳情頁的「資料來源」那一行仍然完整可見，不被遮住；橫向時沒有占掉過多畫面（記錄高度占螢幕的比例）；收合（第 3 節離線）時高度仍是 0；H3 重試仍然有效 |
+| T.4 UMP 4.0.0 | Phase A 第 2 節照做（EEA）；再各建一次 `-PumpDebugGeography=REGULATED_US_STATE`、`-PumpDebugGeography=OTHER` 的 debug 版，`pm clear` 後冷啟動 | EEA：結果與 2.1–2.5 相同。REGULATED_US_STATE：出現美國州法的表單，或直接 `canRequestAds=true`（依 AdMob 後台是否已發布美國州的訊息），兩種都記錄下來；設定頁的「隱私選項」依 UMP 回報顯示。OTHER：沒有表單、沒有「隱私選項」，banner 正常出現 |
+| T.5 HSDP shim 與返回堆疊 | 全程 `acts` 留意 `HsdpShimActivity`；重做 5.9（插頁顯示中按 Home → 點 Widget）與 C.3 | 平常使用不應看到 `HsdpShimActivity`（如果點廣告時出現，記錄何時出現、是否自行關閉）；Widget 的 CLEAR_TOP 仍然只留下一個 MainActivity，不會殘留 `HsdpShimActivity` 或 `AdActivity`；返回兩次就離開 App |
+| T.6 正式 ID 的 bundle | 在主要工作目錄（有 `keystore.properties`）合併本分支後執行 `./gradlew bundleRelease`（不帶旗標）| 建置成功；`.aab` 大約是 11.2 MB（0.10.1 是 10,774,364 B，測試 ID 未簽章版增加 436,562 B）；APK 內 `APPLICATION_ID` 是正式 ID |
+
+---
+
 ## 0. 規則與前置作業（Phase 0，約 10 分）
 
 ### 0.1 絕對規則
