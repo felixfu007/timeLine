@@ -16,11 +16,11 @@ import kotlinx.coroutines.runBlocking
  * Implements `Configuration.Provider` so WorkManager can create `@HiltWorker`-annotated Worker
  * classes with injected dependencies (M3's WidgetRotationWorker, M4's DailyFetchWorker).
  *
- * Reboot handling (F-02 / ANALYSIS.md 隱私 NFR): on API 26+ (this app's `minSdk`),
- * `PeriodicWorkRequest` is scheduled via the system `JobScheduler`, whose jobs are persisted by
- * the OS itself and automatically restored after a reboot — no app-declared
- * `RECEIVE_BOOT_COMPLETED` permission or custom `BroadcastReceiver` is required for that. As a
- * second line of defense, both `WorkScheduler` calls below are also (re-)invoked here on every
+ * Reboot handling (F-02): WorkManager schedules its JobScheduler jobs with `setPersisted(false)`
+ * and instead reschedules them itself from its own `RescheduleReceiver` on BOOT_COMPLETED, which
+ * needs `RECEIVE_BOOT_COMPLETED`. That permission is declared explicitly in AndroidManifest.xml
+ * because the AdMob SDK's manifest strips WorkManager's merged copy (found during the AdMob
+ * integration, 2026-12-02). As a second line of defense, both `WorkScheduler` calls below are also (re-)invoked here on every
  * process start with `ExistingPeriodicWorkPolicy.KEEP`, so even an edge case where the OS drops a
  * persisted job self-heals the next time the app is opened.
  *

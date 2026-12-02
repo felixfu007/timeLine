@@ -65,4 +65,10 @@
     <string name="settings_widget_color_soft_gray">Soft gray</string>
     <string name="settings_widget_color_soft_blue">Soft blue</string>
     <string name="settings_widget_color_soft_gold">Soft gold</string>
+
+    <!-- Ads (option B, 2026-12-02): Settings "Privacy" section. "Privacy options" only shows when UMP requires it -->
+    <string name="settings_privacy_section_title">Privacy</string>
+    <string name="settings_privacy_options">Privacy options</string>
+    <string name="settings_privacy_options_hint">Review or change your ad consent choices</string>
+    <string name="settings_privacy_policy">Privacy policy</string>
 </resources>

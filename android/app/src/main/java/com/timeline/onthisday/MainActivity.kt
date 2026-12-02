@@ -8,18 +8,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.timeline.onthisday.ads.AdUnitIds
+import com.timeline.onthisday.ads.AdsConsentManager
+import com.timeline.onthisday.ads.AnchoredAdaptiveBanner
+import com.timeline.onthisday.ads.InterstitialAdManager
+import com.timeline.onthisday.ads.MobileAdsInitializer
 import com.timeline.onthisday.ui.AppDestinations
 import com.timeline.onthisday.ui.HistoryDetailScreen
 import com.timeline.onthisday.ui.HistoryDetailViewModel
@@ -28,6 +37,10 @@ import com.timeline.onthisday.ui.HistoryListViewModel
 import com.timeline.onthisday.ui.SettingsScreen
 import com.timeline.onthisday.ui.SettingsViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * M2 — 主 APP 歷史事件列表頁 + 簡易事件詳情頁, hosted via Compose Navigation (two destinations).
@@ -61,6 +74,12 @@ import dagger.hilt.android.AndroidEntryPoint
  * language, re-rendering Compose with the new locale's string resources (F-07 AC2, "App 內 UI
  * 字串...立即套用") — `setContent`/Compose Navigation work unchanged under AppCompatActivity since
  * it's still a `ComponentActivity` subclass.
+ *
+ * Ads (方案 B, 2026-12-02 — docs/release.md 廣告決策): this Activity owns the UMP consent flow and
+ * the ads start-up sequence ([startAdsAfterConsent]), because UMP's forms and interstitials both
+ * need a live Activity; the actual logic lives in the `ads/` singletons. Banners on the list and
+ * detail screens, an interstitial on detail → list back navigation, privacy entries in Settings.
+ * The home-screen Widget never shows ads.
  */
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
@@ -72,20 +91,67 @@ class MainActivity : AppCompatActivity() {
      */
     private var pendingWidgetNavigation by mutableStateOf<WidgetNavigationRequest?>(null)
 
+    @Inject
+    lateinit var adsConsentManager: AdsConsentManager
+
+    @Inject
+    lateinit var mobileAdsInitializer: MobileAdsInitializer
+
+    @Inject
+    lateinit var interstitialAdManager: InterstitialAdManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         pendingWidgetNavigation = intent?.toWidgetNavigationRequest()
 
+        startAdsAfterConsent()
+
         setContent {
+            val canRequestAds by adsConsentManager.canRequestAds.collectAsStateWithLifecycle()
+            val adsSdkReady by mobileAdsInitializer.isReady.collectAsStateWithLifecycle()
+            val privacyOptionsRequired by adsConsentManager.privacyOptionsRequired.collectAsStateWithLifecycle()
+
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     OnThisDayNavHost(
                         pendingNavigation = pendingWidgetNavigation,
-                        onPendingNavigationHandled = { pendingWidgetNavigation = null }
+                        onPendingNavigationHandled = { pendingWidgetNavigation = null },
+                        bannersEnabled = canRequestAds && adsSdkReady,
+                        showPrivacyOptionsEntry = privacyOptionsRequired,
+                        onPrivacyOptionsClick = { adsConsentManager.showPrivacyOptionsForm(this) },
+                        onReturnedFromDetailToList = {
+                            interstitialAdManager.maybeShowAfterReturningToList(this)
+                        }
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * Ads (方案 B, 2026-12-02) start-up sequence, per Google's UMP guidance:
+     * 1. [AdsConsentManager.gatherConsent] on every Activity creation (refreshes consent info,
+     *    shows the consent form only where/when required).
+     * 2. As soon as `canRequestAds` is true — immediately for returning users with stored
+     *    consent, or after the form for new ones — initialize the Mobile Ads SDK (once per process,
+     *    off the main thread; [MobileAdsInitializer]).
+     * 3. Once the SDK is ready, preload the interstitial. Banners are gated on the same two flags
+     *    in [setContent].
+     * Never anything ad-related before step 2's condition holds. `first { it }` makes each step
+     * one-shot per Activity instance; the singletons make repeats (Activity recreate) no-ops.
+     */
+    private fun startAdsAfterConsent() {
+        adsConsentManager.gatherConsent(this)
+        lifecycleScope.launch {
+            adsConsentManager.canRequestAds.first { it }
+            mobileAdsInitializer.initializeOnce()
+        }
+        lifecycleScope.launch {
+            combine(adsConsentManager.canRequestAds, mobileAdsInitializer.isReady) { canRequest, ready ->
+                canRequest && ready
+            }.first { it }
+            interstitialAdManager.preload()
         }
     }
 
@@ -156,9 +222,44 @@ private data class WidgetNavigationRequest(val eventId: Long, val requestId: Lon
 @Composable
 private fun OnThisDayNavHost(
     pendingNavigation: WidgetNavigationRequest?,
-    onPendingNavigationHandled: () -> Unit
+    onPendingNavigationHandled: () -> Unit,
+    bannersEnabled: Boolean,
+    showPrivacyOptionsEntry: Boolean,
+    onPrivacyOptionsClick: () -> Unit,
+    onReturnedFromDetailToList: () -> Unit
 ) {
     val navController = rememberNavController()
+
+    // Ads: banner only on the list + detail screens (not Settings, never the Widget), and only
+    // once consent allows ad requests and the SDK is initialized.
+    val bannerSlot: @Composable () -> Unit =
+        if (bannersEnabled) {
+            { AnchoredAdaptiveBanner(adUnitId = AdUnitIds.BANNER) }
+        } else {
+            {}
+        }
+
+    // Ads: interstitial trigger = a Detail → List destination change. Listening on the
+    // NavController (rather than wrapping the "←" button / adding a BackHandler) covers the TopAppBar
+    // button, the system back button and the predictive back gesture identically, without
+    // overriding NavHost's own predictive-back handling. It can only fire for *in-app* back
+    // navigation: back from a Detail that is the only entry would finish the Activity instead
+    // (no destination change), and the Widget's navigate(Detail) { popUpTo(List) } dispatches only
+    // its final Detail destination. Navigation itself has already completed when this runs, so
+    // the user is never blocked waiting for an ad (InterstitialAdManager's kdoc).
+    val currentOnReturnedFromDetailToList by rememberUpdatedState(onReturnedFromDetailToList)
+    DisposableEffect(navController) {
+        var previousRoute: String? = null
+        val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
+            val route = destination.route
+            if (previousRoute == AppDestinations.DETAIL_ROUTE && route == AppDestinations.LIST_ROUTE) {
+                currentOnReturnedFromDetailToList()
+            }
+            previousRoute = route
+        }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose { navController.removeOnDestinationChangedListener(listener) }
+    }
 
     NavHost(navController = navController, startDestination = AppDestinations.LIST_ROUTE) {
         composable(AppDestinations.LIST_ROUTE) {
@@ -172,7 +273,8 @@ private fun OnThisDayNavHost(
                 onSortOrderSelected = viewModel::setSortOrder,
                 onEventClick = { event -> navController.navigate(AppDestinations.detailRoute(event.id)) },
                 onRetry = viewModel::retry,
-                onSettingsClick = { navController.navigate(AppDestinations.SETTINGS_ROUTE) }
+                onSettingsClick = { navController.navigate(AppDestinations.SETTINGS_ROUTE) },
+                bottomBar = bannerSlot
             )
         }
 
@@ -185,7 +287,8 @@ private fun OnThisDayNavHost(
 
             HistoryDetailScreen(
                 event = event,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                bottomBar = bannerSlot
             )
         }
 
@@ -200,7 +303,9 @@ private fun OnThisDayNavHost(
                 onWidgetBackgroundColorSelected = viewModel::setWidgetBackgroundColor,
                 onWidgetTextColorSelected = viewModel::setWidgetTextColor,
                 onWidgetBorderColorSelected = viewModel::setWidgetBorderColor,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                showPrivacyOptionsEntry = showPrivacyOptionsEntry,
+                onPrivacyOptionsClick = onPrivacyOptionsClick
             )
         }
     }

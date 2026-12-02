@@ -35,6 +35,59 @@ gradle.taskGraph.whenReady {
     }
 }
 
+// =================================================================================================
+// AdMob IDs — THE ONE PLACE to put the real production IDs (AdMob console → Apps / Ad units).
+// These are not secrets (they ship inside every APK and are meant to be committed). While any of
+// them is still a REPLACE_WITH_REAL_ID placeholder, every release-packaging task (assembleRelease,
+// bundleRelease, …) FAILS — see the task-graph check right below — so a placeholder can never
+// reach Play by accident.
+//
+// Local R8/release verification before the real IDs exist: pass -PallowTestAdIdsInRelease=true,
+// which makes the *release* variant use Google's official test IDs instead (test ads only, never
+// earns revenue — an artifact built that way must NOT be uploaded to Play).
+// Debug builds always use Google's test IDs, regardless of what's below — clicking/viewing real
+// ads from your own debug builds is an AdMob policy violation ("invalid traffic").
+// =================================================================================================
+val admobReleaseAppId = "ca-app-pub-1488084326214338~4847721628"
+val admobReleaseBannerUnitId = "ca-app-pub-1488084326214338/4624807456" // banner_main
+val admobReleaseInterstitialUnitId = "ca-app-pub-1488084326214338/4619444733" // interstitial_detail_back
+
+// Google's official, always-fill test IDs (https://developers.google.com/admob/android/test-ads).
+val admobTestAppId = "ca-app-pub-3940256099942544~3347511713"
+val admobTestBannerUnitId = "ca-app-pub-3940256099942544/9214589741" // adaptive banner
+val admobTestInterstitialUnitId = "ca-app-pub-3940256099942544/1033173712"
+
+val allowTestAdIdsInRelease = providers.gradleProperty("allowTestAdIdsInRelease").orNull == "true"
+val releaseAdIdsArePlaceholders =
+    listOf(admobReleaseAppId, admobReleaseBannerUnitId, admobReleaseInterstitialUnitId)
+        .any { it.startsWith("REPLACE_WITH") }
+
+gradle.taskGraph.whenReady {
+    val releasePackagingTasks = setOf("assembleRelease", "bundleRelease", "packageRelease", "packageReleaseBundle")
+    if (allTasks.none { it.project == project && it.name in releasePackagingTasks }) return@whenReady
+    if (allowTestAdIdsInRelease) {
+        logger.warn(
+            "WARNING: -PallowTestAdIdsInRelease=true - this release build uses Google's TEST AdMob " +
+                "IDs. For local R8 verification only; do NOT upload it to Google Play."
+        )
+    } else if (releaseAdIdsArePlaceholders) {
+        throw GradleException(
+            "Release AdMob IDs are still placeholders (REPLACE_WITH_REAL_ID) in " +
+                "android/app/build.gradle.kts - fill in admobReleaseAppId / admobReleaseBannerUnitId / " +
+                "admobReleaseInterstitialUnitId from the AdMob console, or pass " +
+                "-PallowTestAdIdsInRelease=true for a local, NOT-for-upload verification build."
+        )
+    }
+}
+
+// Optional UMP (consent) debug hook, debug builds only, OFF unless explicitly requested:
+//   ./gradlew assembleDebug -PumpDebugGeography=EEA [-PumpTestDeviceHashedId=<id from logcat>]
+// Values: EEA, REGULATED_US_STATE, OTHER (UMP deprecated NOT_EEA in favor of OTHER). Emulators are test devices automatically; a
+// physical device needs its hashed id (UMP logs it on the first consent request). Release builds
+// always get empty strings here, so the hook can't leak into production.
+val umpDebugGeography = providers.gradleProperty("umpDebugGeography").orNull.orEmpty()
+val umpTestDeviceHashedId = providers.gradleProperty("umpTestDeviceHashedId").orNull.orEmpty()
+
 android {
     namespace = "com.timeline.onthisday"
     compileSdk = 36
@@ -50,8 +103,8 @@ android {
         minSdk = 26
         // Play requires new apps/updates to target API 36+ (answer/11926878, read 2026-12-01).
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.9.0"
+        versionCode = 4
+        versionName = "0.10.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -82,9 +135,29 @@ android {
             if (hasReleaseSigningConfig) {
                 signingConfig = signingConfigs.getByName("release")
             }
+
+            // AdMob IDs — see the "AdMob IDs" block at the top of this file.
+            val useTestIds = allowTestAdIdsInRelease
+            manifestPlaceholders["admobAppId"] = if (useTestIds) admobTestAppId else admobReleaseAppId
+            buildConfigField(
+                "String", "ADMOB_BANNER_AD_UNIT_ID",
+                "\"${if (useTestIds) admobTestBannerUnitId else admobReleaseBannerUnitId}\""
+            )
+            buildConfigField(
+                "String", "ADMOB_INTERSTITIAL_AD_UNIT_ID",
+                "\"${if (useTestIds) admobTestInterstitialUnitId else admobReleaseInterstitialUnitId}\""
+            )
+            buildConfigField("String", "UMP_DEBUG_GEOGRAPHY", "\"\"")
+            buildConfigField("String", "UMP_TEST_DEVICE_HASHED_ID", "\"\"")
         }
         debug {
             isMinifyEnabled = false
+
+            manifestPlaceholders["admobAppId"] = admobTestAppId
+            buildConfigField("String", "ADMOB_BANNER_AD_UNIT_ID", "\"$admobTestBannerUnitId\"")
+            buildConfigField("String", "ADMOB_INTERSTITIAL_AD_UNIT_ID", "\"$admobTestInterstitialUnitId\"")
+            buildConfigField("String", "UMP_DEBUG_GEOGRAPHY", "\"$umpDebugGeography\"")
+            buildConfigField("String", "UMP_TEST_DEVICE_HASHED_ID", "\"$umpTestDeviceHashedId\"")
         }
     }
 
@@ -101,7 +174,8 @@ android {
         compose = true
         // Required (AGP 8+ defaults this to false) because NetworkModule reads
         // BuildConfig.DEBUG / BuildConfig.VERSION_NAME for the OkHttp logging interceptor
-        // and the Wikimedia-compliant User-Agent header.
+        // and the Wikimedia-compliant User-Agent header. Also carries the per-build-type AdMob ad
+        // unit IDs + UMP debug hook (ads/AdUnitIds.kt).
         buildConfig = true
     }
 
@@ -163,6 +237,12 @@ dependencies {
 
     // AppCompat (per-app language override, F-07 — wired up in M6)
     implementation(libs.androidx.appcompat)
+
+    // Google AdMob (banner + interstitial) + UMP consent — see the ads/ package and the
+    // "AdMob IDs" block at the top of this file. App screens only; the Glance widget never
+    // shows ads (RemoteViews can't host an AdView anyway).
+    implementation(libs.play.services.ads)
+    implementation(libs.user.messaging.platform)
 
     // Coroutines
     implementation(libs.kotlinx.coroutines.core)

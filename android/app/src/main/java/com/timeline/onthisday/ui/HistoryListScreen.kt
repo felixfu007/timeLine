@@ -58,11 +58,16 @@ fun HistoryListScreen(
     onEventClick: (HistoryEventUiModel) -> Unit,
     onRetry: () -> Unit,
     onSettingsClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Ads (方案 B): MainActivity passes the anchored adaptive banner here once ads may be shown;
+    // empty by default so this screen stays ads-SDK-agnostic (previews, tests). See
+    // ads/AnchoredAdaptiveBanner.kt for how it collapses and handles the nav-bar inset.
+    bottomBar: @Composable () -> Unit = {}
 ) {
     val settingsContentDescription = stringResource(R.string.settings_content_description)
     Scaffold(
         modifier = modifier,
+        bottomBar = bottomBar,
         topBar = {
             TopAppBar(
                 title = {

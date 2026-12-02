@@ -3,15 +3,29 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-        Privacy standard (ANALYSIS.md 五、隱私): only INTERNET is requested for calling the
-        Wikipedia On This Day API. No contacts/location/storage/analytics/ad SDK permissions.
-        RECEIVE_BOOT_COMPLETED is intentionally NOT declared — on this app's minSdk (26+),
-        PeriodicWorkRequest is backed by JobScheduler, whose jobs are persisted and restored by
-        the OS across reboot on their own; WorkScheduler is also re-invoked (idempotently, via
-        ExistingPeriodicWorkPolicy.KEEP) on every app start as a second line of defense. Confirmed
-        during M4 (daily fetch scheduling) — see TimelineApplication's kdoc.
+        Privacy standard (ANALYSIS.md 五、隱私, amended by docs/release.md 廣告決策 2026-12-01):
+        INTERNET for the Wikipedia On This Day API (and, since the AdMob decision, ads). No
+        contacts/location/storage/analytics permissions. Google Mobile Ads merges in
+        ACCESS_NETWORK_STATE, com.google.android.gms.permission.AD_ID (Play Console advertising-ID
+        declaration = yes) and the Privacy Sandbox ACCESS_ADSERVICES_* permissions — all expected.
     -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!--
+        RECEIVE_BOOT_COMPLETED — declared here explicitly since adding AdMob (2026-12-02).
+        Up to 0.9.0 this permission reached the merged manifest only via WorkManager's library
+        manifest. play-services-ads-api's manifest carries
+        `<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove"/>`,
+        which strips WorkManager's copy; only a declaration in this (highest-priority) manifest
+        survives. It is needed: WorkManager schedules its JobScheduler jobs with
+        setPersisted(false) (verified in work-runtime 2.10.0's SystemJobInfoConverter bytecode) and
+        relies on its own RescheduleReceiver (BOOT_COMPLETED) to re-enqueue periodic work after a
+        reboot. Without it, Widget rotation (M3) and the daily fetch (M4) would stay stopped after
+        a reboot until something starts the app process again. Keeping it also leaves the
+        permission set identical to 0.9.0's apart from the ads SDK's own additions.
+        (Correction of the pre-AdMob comment here, which assumed the OS persists those jobs.)
+    -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".TimelineApplication"
@@ -47,6 +61,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+            AdMob App ID (required — the SDK's MobileAdsInitProvider crashes the app at startup
+            without it). Filled per build type from app/build.gradle.kts's "AdMob IDs" block:
+            Google's test App ID for debug, the real one for release.
+            Not added: OPTIMIZE_INITIALIZATION / OPTIMIZE_AD_LOADING — since GMA SDK 24.0.0 both
+            default to true (the SDK's own manifest already declares them, and we initialize
+            MobileAds off the main thread anyway; see ads/MobileAdsInitializer.kt).
+            com.google.android.gms.permission.AD_ID is merged in from play-services-ads on purpose
+            (Play Console advertising-ID declaration = yes, docs/release.md 廣告決策) — don't remove.
+        -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${admobAppId}" />
 
         <!-- M3: Glance widget (F-01/F-03). Not exported — only the system needs to broadcast
              APPWIDGET_UPDATE to it. -->

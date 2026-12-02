@@ -30,6 +30,19 @@ coroutines = "1.9.0"
 junit = "4.13.2"
 androidxTestExtJunit = "1.2.1"
 espressoCore = "3.6.1"
+# Google AdMob (Mobile Ads SDK) + User Messaging Platform (consent).
+# PINNED BELOW LATEST on purpose (checked 2026-12-02; latest stable = ads 25.5.0 / UMP 4.0.0):
+# play-services-ads ships Kotlin-compiled classes, and this project's Kotlin 2.0.21 compiler can
+# only read Kotlin metadata up to 2.1. Measured from the AARs' META-INF/*.kotlin_module headers:
+# ads <= 24.8.0 -> metadata 2.1 (OK); 24.9.0-25.2.0 -> 2.2; 25.3.0+ -> 2.3 (25.5.0 fails :app:kspDebugKotlin
+# with "binary version of its metadata is 2.3.0, expected version is 2.0.0"). Moving to 25.x
+# requires upgrading Kotlin to >= 2.2 first (plus KSP / Hilt / Room / Moshi codegen to match).
+# UMP 3.2.0 = exactly what play-services-ads-api 24.8.0 itself depends on; don't force UMP 4.x
+# underneath an SDK built against 3.x.
+# docs/release.md's Data safety answers were read against the 25.5.0 disclosure page — re-check
+# that page whenever this is bumped.
+playServicesAds = "24.8.0"
+userMessagingPlatform = "3.2.0"
 
 [libraries]
 # AndroidX core / lifecycle / compose
@@ -80,6 +93,10 @@ androidx-datastore-preferences = { group = "androidx.datastore", name = "datasto
 
 # AppCompat (per-app language override, F-07 — wired up in M6)
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
+
+# Google AdMob + UMP consent (app screens only — never the Glance widget)
+play-services-ads = { group = "com.google.android.gms", name = "play-services-ads", version.ref = "playServicesAds" }
+user-messaging-platform = { group = "com.google.android.ump", name = "user-messaging-platform", version.ref = "userMessagingPlatform" }
 
 # Coroutines
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }

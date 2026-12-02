@@ -17,6 +17,8 @@
 | 2026-12-01 | 廣告 / 分析 SDK | 無 | 現況 |
 | 2026-12-01 | 類別 | App → 教育（備選：書籍與參考資源） | AI 建議，待使用者確認 |
 | 2026-12-01 | AI 連網 | 允許下載 Gradle / SDK 相依 | 使用者 |
+| 2026-12-02 | 內容分級問卷（IARC） | 類別＝其他所有應用類型；已下載內容＝否；用戶內容共享＝否；線上內容＝**是**（維基百科條目）；暴力＝**是**（非主要目的、非直觀、文字提及）；色情＝否；冒犯性語言＝否；受管制物品＝**是**（非主要內容、非直觀、文字提及，如鴉片戰爭）；年齡限制商品＝否；共享位置＝否；數位購買＝否；現金獎勵／NFT＝否；瀏覽器／搜尋＝否；新聞或教育產品＝**是**。原則：App 只顯示文字（不顯示縮圖），依「能否包含」如實申報 | 使用者（依 AI 建議） |
+| 2026-12-02 | AdMob | App ID `ca-app-pub-1488084326214338~4847721628`；橫幅 `banner_main` `ca-app-pub-1488084326214338/4624807456`；插頁式 `interstitial_detail_back` `ca-app-pub-1488084326214338/4619444733`（非機密，會隨 APK 公開）。格式＝方案 B：列表／詳情頁底部 adaptive banner＋詳情返回列表時插頁（≤1 次／3 分鐘、啟動 60 秒內不顯示、返回即離開 App 時不顯示） | 使用者 |
 | 2026-12-01 | 商標 | 名稱、圖示不用 Wikipedia 字樣與標誌；商店文案末段保留來源與非官方聲明；圖示為原創沙漏 | AI 建議 |
 
 ## 版號規則
@@ -54,6 +56,10 @@ cd android && ./gradlew testDebugUnitTest bundleRelease assembleRelease
 | versionName | versionCode | 基準 commit | .aab SHA-256 | 大小 | targetSdk | 權限 | 簽章 SHA-256 | 軌道 / 日期 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0.9.0 | 3 | commit「release prep: Google Play 0.9.0」（見 git log） | `4874a244a8e0f5bd244d26c6cd2d03471dacb93d8e0700c74cfdd377e562a9d4` | 6,732,859 B | 36（compileSdk 36，minSdk 26） | INTERNET；WorkManager 合併：WAKE_LOCK、ACCESS_NETWORK_STATE、RECEIVE_BOOT_COMPLETED、FOREGROUND_SERVICE；DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION（AndroidX 自動產生） | `37:9A:5C:C3:C8:A5:C1:F6:99:F2:B0:E5:A9:DF:CE:18:55:5F:75:C4:89:DC:29:22:37:8B:BF:8B:A4:44:FD:6D` | 尚未上傳 |
+
+| 0.10.0 | 4 | commit「AdMob: banner + interstitial + UMP consent; 0.10.0」（見 git log） | `67eb89804c6ea8b26d94414dd835e0c3e41a0ccdf7fe987948ea283f3a104152` | 10,770,160 B | 36（compileSdk 36，minSdk 26） | 0.9.0 全部 ＋ `com.google.android.gms.permission.AD_ID`、`ACCESS_ADSERVICES_AD_ID`、`ACCESS_ADSERVICES_ATTRIBUTION`、`ACCESS_ADSERVICES_TOPICS`（AdMob SDK 合併）；`RECEIVE_BOOT_COMPLETED` 改由 app manifest 明確宣告（AdMob SDK manifest 會移除 WorkManager 合併進來的那份） | 同上 | 尚未上傳 |
+
+0.10.0-4（2026-12-02）：第一個含 AdMob 的版本（play-services-ads 24.8.0、UMP 3.2.0；因專案 Kotlin 2.0.21 無法讀 25.x 的 metadata 而釘在 24.8.0，升 Kotlin ≥2.2 後再升 SDK）。0.9.0-3 從未上傳，Play 第一個上傳版本改為本版，因此 Console 的「含廣告」宣告與實際一致。單元測試全過、R8 建置成功、APK 內 APPLICATION_ID 為正式 ID；**模擬器當天被占用，release 冷啟動冒煙測試與廣告實機檢查清單（同意流程、橫幅、插頁頻率、重開機後 Widget）尚未執行**。mapping.txt SHA-256 `363a11ee55e65a193115ccb9d2af754b6e723e913d444d2f37150b6de60def5f`。產物在 `.local-builds/0.10.0-4/`。Data safety 依 25.5.0 揭露頁填寫，實際出貨 24.8.0（較舊版通常蒐集項目不多於新版，但未逐項核對）；SDK 升級時重查。
 
 0.9.0-3 驗證（2026-12-01）：單元測試全過；release APK 在 API 34 模擬器冷啟動，列表／詳情／設定正常、crash buffer 為空（R8 + 資源縮減開啟）。mapping.txt SHA-256 `e2b5e6349eb8dc82122a27934bd4b3fd2d6ae7ee87425d44dd8c33a6650dba53`。產物在 `.local-builds/0.9.0-3/`。
 

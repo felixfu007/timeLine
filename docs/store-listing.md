@@ -63,7 +63,7 @@ On This Day: History Widget
 **Short description**
 
 ```
-A home-screen widget that rotates through today's events in history, from Wikipedia.
+Today's events in history on your home screen, updated daily from Wikipedia.
 ```
 
 **Full description**

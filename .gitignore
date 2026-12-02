@@ -28,3 +28,6 @@ replay_pid*
 # Play upload artifacts (.aab + mapping.txt) — kept locally, never committed
 /.local-builds/
 *.aab
+
+# Raw phone screenshots (status bar shows carrier/battery); only the processed 1080x1920 versions are kept.
+docs/store-assets/raw/

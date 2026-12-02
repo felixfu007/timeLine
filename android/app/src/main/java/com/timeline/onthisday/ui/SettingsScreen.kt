@@ -2,6 +2,7 @@ package com.timeline.onthisday.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +59,11 @@ fun SettingsScreen(
     onWidgetTextColorSelected: (WidgetTextColor) -> Unit,
     onWidgetBorderColorSelected: (WidgetBorderColor) -> Unit,
     onBack: () -> Unit,
+    // Ads (方案 B) — UMP: only true when ConsentInformation reports
+    // PrivacyOptionsRequirementStatus.REQUIRED (ads/AdsConsentManager.kt); the entry must then be
+    // reachable at all times so the user can change/withdraw consent.
+    showPrivacyOptionsEntry: Boolean = false,
+    onPrivacyOptionsClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Scaffold(
@@ -137,6 +144,60 @@ fun SettingsScreen(
                 nameOf = { borderColorName(it) },
                 selected = uiState.widgetBorderColor,
                 onSelected = onWidgetBorderColorSelected
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            SectionTitle(stringResource(R.string.settings_privacy_section_title))
+            if (showPrivacyOptionsEntry) {
+                LinkRow(
+                    label = stringResource(R.string.settings_privacy_options),
+                    hint = stringResource(R.string.settings_privacy_options_hint),
+                    onClick = onPrivacyOptionsClick
+                )
+            }
+            val uriHandler = LocalUriHandler.current
+            LinkRow(
+                label = stringResource(R.string.settings_privacy_policy),
+                hint = null,
+                onClick = {
+                    // No browser installed → ActivityNotFoundException; nothing sensible to show
+                    // instead, so just don't crash.
+                    runCatching { uriHandler.openUri(PRIVACY_POLICY_URL) }
+                }
+            )
+        }
+    }
+}
+
+/** Same page linked from the Play listing (docs/release.md); covers the AdMob/UMP disclosures. */
+private const val PRIVACY_POLICY_URL = "https://felixfu007.github.io/timeLine/privacy.html"
+
+/** A plain tappable text row (with optional secondary line) for the Privacy section. */
+@Composable
+private fun LinkRow(
+    label: String,
+    hint: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontFamily = englishBodyFontFamilyOrNull()
+        )
+        if (hint != null) {
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = englishBodyFontFamilyOrNull(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
