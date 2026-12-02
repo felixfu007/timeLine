@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
  */
 @Singleton
 class MobileAdsInitializer @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     @IoDispatcher ioDispatcher: CoroutineDispatcher
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)

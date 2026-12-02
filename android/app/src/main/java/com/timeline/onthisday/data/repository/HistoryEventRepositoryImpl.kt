@@ -33,10 +33,10 @@ import javax.inject.Singleton
  */
 @Singleton
 class HistoryEventRepositoryImpl @Inject constructor(
-    @ZhWikipediaApi private val zhApi: WikipediaOnThisDayApi,
-    @EnWikipediaApi private val enApi: WikipediaOnThisDayApi,
+    @param:ZhWikipediaApi private val zhApi: WikipediaOnThisDayApi,
+    @param:EnWikipediaApi private val enApi: WikipediaOnThisDayApi,
     private val historyEventDao: HistoryEventDao,
-    @IoDispatcher private val ioDispatcher: CoroutineDispatcher
+    @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : HistoryEventRepository {
 
     override fun observeEventsForDate(month: Int, day: Int, language: AppLanguage): Flow<List<HistoryEventEntity>> =

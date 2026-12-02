@@ -11,18 +11,18 @@ import com.squareup.moshi.JsonClass
  */
 @JsonClass(generateAdapter = true)
 data class PageDto(
-    @Json(name = "title") val title: String? = null,
-    @Json(name = "extract") val extract: String? = null,
-    @Json(name = "content_urls") val contentUrls: ContentUrlsDto? = null
+    @param:Json(name = "title") val title: String? = null,
+    @param:Json(name = "extract") val extract: String? = null,
+    @param:Json(name = "content_urls") val contentUrls: ContentUrlsDto? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class ContentUrlsDto(
-    @Json(name = "desktop") val desktop: PageUrlDto? = null,
-    @Json(name = "mobile") val mobile: PageUrlDto? = null
+    @param:Json(name = "desktop") val desktop: PageUrlDto? = null,
+    @param:Json(name = "mobile") val mobile: PageUrlDto? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class PageUrlDto(
-    @Json(name = "page") val page: String? = null
+    @param:Json(name = "page") val page: String? = null
 )

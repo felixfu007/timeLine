@@ -23,7 +23,10 @@ object DatabaseModule {
             // M7 defect #1 fix bumped the schema version (see AppDatabase's kdoc) with no real
             // Migration written — acceptable pre-M8/unreleased, existing local cache rows are
             // just dropped and re-fetched from the network next time they're needed.
-            .fallbackToDestructiveMigration()
+            // dropAllTables = false == the no-arg overload Room 2.7+ deprecated (verified in the
+            // 2.8.5 bytecode: same requireMigration/downgrade flags, all-tables flag left false), i.e.
+            // only Room-managed tables are dropped — this DB has no others anyway.
+            .fallbackToDestructiveMigration(dropAllTables = false)
             .build()
 
     @Provides

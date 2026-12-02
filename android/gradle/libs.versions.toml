@@ -7,18 +7,29 @@
 # accept any suggested AGP/Kotlin/Compose-BOM upgrades if these are out of date.
 
 [versions]
+# --- Toolchain (2026-12-02, upgraded so play-services-ads 25.x can be used; see the AdMob note below).
+# These are locked together — bump one only after checking the others:
+# - kotlin 2.3.21, NOT 2.4.x: Hilt 2.58's javac aggregation step (:app:hiltJavaCompile*) bundles
+#   kotlin-metadata-jvm 2.2.20, which reads metadata <= 2.3 and fails on Kotlin 2.4 output
+#   ("Provided Metadata instance has version 2.4.0, while maximum supported version is 2.3.0").
+# - hilt 2.58 = the LAST Dagger/Hilt release whose Gradle plugin accepts AGP 8.x; 2.59+ hard-require
+#   AGP 9 (+ Gradle 9.1). So Kotlin 2.4 / Hilt 2.59+ only come together with an AGP 9 migration.
+# - ksp 2.3.11 = the last KSP2 release supporting AGP 8.10 (2.3.12 raised the minimum to AGP 8.12);
+#   KSP 2.3.x is no longer tied to one Kotlin version. KSP2 needs Room >= 2.7 (2.6.1 predates
+#   KSP2 support); Moshi 1.15.1 codegen works under KSP2 as-is (generated adapters checked).
+# - agp 8.10.1 / Gradle 8.11.1 unchanged (compileSdk/targetSdk 36 work with them).
 agp = "8.10.1"
-kotlin = "2.0.21"
-ksp = "2.0.21-1.0.28"
+kotlin = "2.3.21"
+ksp = "2.3.11"
 coreKtx = "1.15.0"
 lifecycle = "2.8.7"
 activityCompose = "1.9.3"
 composeBom = "2024.12.01"
 navigationCompose = "2.8.4"
-hilt = "2.52"
+hilt = "2.58"
 hiltNavigationCompose = "1.2.0"
 hiltWork = "1.2.0"
-room = "2.6.1"
+room = "2.8.5"
 retrofit = "2.11.0"
 okhttp = "4.12.0"
 moshi = "1.15.1"
@@ -31,18 +42,19 @@ junit = "4.13.2"
 androidxTestExtJunit = "1.2.1"
 espressoCore = "3.6.1"
 # Google AdMob (Mobile Ads SDK) + User Messaging Platform (consent).
-# PINNED BELOW LATEST on purpose (checked 2026-12-02; latest stable = ads 25.5.0 / UMP 4.0.0):
-# play-services-ads ships Kotlin-compiled classes, and this project's Kotlin 2.0.21 compiler can
-# only read Kotlin metadata up to 2.1. Measured from the AARs' META-INF/*.kotlin_module headers:
-# ads <= 24.8.0 -> metadata 2.1 (OK); 24.9.0-25.2.0 -> 2.2; 25.3.0+ -> 2.3 (25.5.0 fails :app:kspDebugKotlin
-# with "binary version of its metadata is 2.3.0, expected version is 2.0.0"). Moving to 25.x
-# requires upgrading Kotlin to >= 2.2 first (plus KSP / Hilt / Room / Moshi codegen to match).
-# UMP 3.2.0 = exactly what play-services-ads-api 24.8.0 itself depends on; don't force UMP 4.x
-# underneath an SDK built against 3.x.
+# Latest stable as of 2026-12-02 (ads 25.5.0 released 2026-09-17, UMP 4.0.0 2025-10-30).
+# play-services-ads ships Kotlin-compiled classes, so our Kotlin compiler must read their metadata
+# (a compiler reads up to its own version + 1). Measured from the AARs' META-INF/*.kotlin_module
+# headers: ads <= 24.8.0 -> metadata 2.1; 24.9.0-25.2.0 -> 2.2; 25.3.0-25.5.0 -> 2.3 (Kotlin 2.0.21
+# was stuck on 24.8.0 for this reason; 2.3.21 reads it). An ads release built with a newer Kotlin
+# (metadata >= 2.5) would fail :app:kspDebugKotlin with "binary version of its metadata is X,
+# expected version is Y" — the toolchain at the top of [versions] must move first.
+# UMP 4.0.0 = exactly what play-services-ads-api 25.5.0 itself depends on; keep the two matched
+# (don't force a different UMP underneath the SDK).
 # docs/release.md's Data safety answers were read against the 25.5.0 disclosure page — re-check
 # that page whenever this is bumped.
-playServicesAds = "24.8.0"
-userMessagingPlatform = "3.2.0"
+playServicesAds = "25.5.0"
+userMessagingPlatform = "4.0.0"
 
 [libraries]
 # AndroidX core / lifecycle / compose

@@ -56,11 +56,13 @@ import com.google.android.gms.ads.LoadAdError
  *   while collapsed, so the width the ad size is computed from doesn't change at the moment the
  *   ad loads (which would otherwise re-key and reload the AdView in a loop).
  *
- * Sizing: `AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize` with the available width in
- * dp. (Google's banner guide, read 2026-12-02, now shows `getLargeAnchoredAdaptiveBannerAdSize`,
- * but that API only exists in play-services-ads 25.x, which this project can't use yet — see the
- * pin note in gradle/libs.versions.toml. Switch to it when upgrading.) A width change (rotation, split screen, foldable) re-keys and creates a fresh, correctly sized
- * AdView; the old one is destroyed.
+ * Sizing: `AdSize.getLargeAnchoredAdaptiveBannerAdSize` (current orientation) with the available
+ * width in dp — what Google's banner guide shows since 25.x, where the old
+ * `getCurrentOrientation`/`Portrait`/`Landscape`-`AnchoredAdaptiveBannerAdSize` trio is deprecated.
+ * A "large" anchored banner may be *taller* than the old size for the same width (the SDK picks the
+ * height); nothing here assumes a fixed height — the AdView wraps its content and Scaffold pads the
+ * screen by whatever the bottom bar measures. A width change (rotation, split screen, foldable)
+ * re-keys and creates a fresh, correctly sized AdView; the old one is destroyed.
  *
  * Lifecycle: the AdView is paused/resumed with the hosting lifecycle (stops refresh + WebView work
  * in the background) and destroyed when it leaves composition (navigation away, Activity recreate).
@@ -141,7 +143,7 @@ private fun BannerAdView(adUnitId: String, widthDp: Int) {
 
     val adView = remember {
         AdView(context).apply {
-            setAdSize(AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, widthDp))
+            setAdSize(AdSize.getLargeAnchoredAdaptiveBannerAdSize(context, widthDp))
             this.adUnitId = adUnitId
             adListener = object : AdListener() {
                 override fun onAdLoaded() {

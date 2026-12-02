@@ -13,5 +13,5 @@ import com.squareup.moshi.JsonClass
  */
 @JsonClass(generateAdapter = true)
 data class OnThisDayResponseDto(
-    @Json(name = "events") val events: List<EventDto>? = null
+    @param:Json(name = "events") val events: List<EventDto>? = null
 )

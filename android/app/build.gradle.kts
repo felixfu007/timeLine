@@ -202,10 +202,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         // Required (AGP 8+ defaults this to false) because NetworkModule reads
@@ -219,6 +215,14 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+}
+
+// Kotlin >= 2.2 turned the old `android { kotlinOptions { jvmTarget = "17" } }` DSL into a hard error;
+// this is its replacement (same JVM 17 target as compileOptions above).
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 

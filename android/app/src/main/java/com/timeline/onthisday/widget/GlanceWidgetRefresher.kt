@@ -7,7 +7,7 @@ import javax.inject.Inject
 
 /** Production [WidgetRefresher] — see that interface's kdoc for when/why this is used. */
 class GlanceWidgetRefresher @Inject constructor(
-    @ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context
 ) : WidgetRefresher {
 
     override suspend fun refreshNow() {
