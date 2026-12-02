@@ -2,7 +2,11 @@ package com.timeline.onthisday
 
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.work.Configuration
+import com.timeline.onthisday.ads.InterstitialFrequencyPolicy
 import com.timeline.onthisday.data.settings.SettingsRepository
 import com.timeline.onthisday.locale.AppLocaleApplier
 import com.timeline.onthisday.scheduler.WorkScheduler
@@ -54,6 +58,9 @@ class TimelineApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var localeApplier: AppLocaleApplier
 
+    @Inject
+    lateinit var interstitialFrequencyPolicy: InterstitialFrequencyPolicy
+
     override fun onCreate() {
         super.onCreate()
 
@@ -80,6 +87,21 @@ class TimelineApplication : Application(), Configuration.Provider {
         // M4: ensure the once-daily fetch PeriodicWorkRequest is scheduled on every app start
         // (ExistingPeriodicWorkPolicy.KEEP makes this idempotent — a no-op if already scheduled).
         workScheduler.scheduleDailyFetch()
+
+        // Ads ("只給高度投入者看插頁", 2026-12-02): an interstitial "session" is one foreground
+        // period of the app, so the per-session counters reset on ProcessLifecycleOwner's
+        // ON_START — the first Activity of the process becoming visible (launcher icon, Widget
+        // tap, Recents). Not on process start: WorkManager/Widget work starts this process in
+        // the background every 15 min without any UI (QA H2). ProcessLifecycleOwner is set up by
+        // lifecycle-process's App Startup initializer, which the InitializationProvider merge in
+        // AndroidManifest.xml keeps (only WorkManager's initializer is removed there). Cheap to
+        // construct here: the policy's SharedPreferences store loads its file off the main thread.
+        // See ads/InterstitialFrequencyPolicy.kt.
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_START) interstitialFrequencyPolicy.onSessionStarted()
+            }
+        )
     }
 
     override val workManagerConfiguration: Configuration

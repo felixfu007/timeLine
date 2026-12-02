@@ -1,6 +1,7 @@
 package com.timeline.onthisday.widget
 
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -10,11 +11,12 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
-import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
@@ -193,10 +195,31 @@ private fun HistoryWidgetContent(
     // and positions the card within whatever size the user resized the widget to. The inner boxes
     // are `wrapContentSize()` so the visible card hugs the text content instead of stretching to
     // fill unused space.
+    //
+    // Tap target (F-06). QA H1 (0.10.0): launched as an explicit Intent with
+    // NEW_TASK | CLEAR_TOP | SINGLE_TOP instead of `actionStartActivity<MainActivity>()`, whose
+    // Intent carries no flags. `launchMode="singleTop"` alone only reuses MainActivity when it is
+    // the *top* of the Task; while an interstitial is up the AdMob SDK's AdActivity sits above it
+    // in the same Task, so "interstitial → Home → tap Widget" stacked a second MainActivity
+    // (regression of M7 defect #6). CLEAR_TOP finishes everything above the existing MainActivity
+    // (the AdActivity — an interstitial left behind by Home is not something to come back to) and
+    // SINGLE_TOP delivers the Intent to that instance's onNewIntent() rather than recreating it,
+    // which then pushes Detail exactly like before (MainActivity.pendingWidgetNavigation). Cold
+    // start / no task: NEW_TASK + CLEAR_TOP simply start it as the root, as before. NEW_TASK is
+    // what the system implies for a launch from the home screen anyway; stated for clarity.
+    // Glance (1.1.1, ApplyAction.getStartActivityIntent) uses this Intent as-is — flags kept —
+    // adds the parameters as extras (key "eventId", read by MainActivity) and a unique data URI.
+    // A new Intent per composition, because Glance mutates the one it's given.
+    val context = LocalContext.current
     val outerModifier = GlanceModifier.fillMaxSize().let { base ->
         if (event != null) {
             base.clickable(
-                actionStartActivity<MainActivity>(
+                actionStartActivity(
+                    intent = Intent(context, MainActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    ),
                     parameters = actionParametersOf(HistoryWidget.EVENT_ID_KEY to event.id)
                 )
             )

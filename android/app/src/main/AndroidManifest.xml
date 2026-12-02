@@ -50,6 +50,11 @@
             redeliver the Intent to the existing top instance via onNewIntent() instead of
             creating a new one, when MainActivity is already at the top of the Task. See
             MainActivity.kt's onNewIntent() for how the eventId extra is then handled.
+            singleTop alone doesn't cover MainActivity being *below* another activity of this
+            task (since 0.10.0: the AdMob interstitial's AdActivity), so the Widget's launch
+            Intent additionally carries NEW_TASK|CLEAR_TOP|SINGLE_TOP (widget/HistoryWidget.kt,
+            QA_PLAN_0.10.0.md H1). The launcher icon is deliberately left as-is: it resumes the
+            task as the user left it.
         -->
         <activity
             android:name=".MainActivity"

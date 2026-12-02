@@ -2,7 +2,7 @@
 
 - 撰寫：QA 測試員，2026-12-02（只是準備文件，撰寫時沒有啟動模擬器，也沒有執行 adb）
 - 受測範圍：0.10.0 新增的 AdMob（列表／詳情頁 adaptive banner、詳情→列表的插頁、UMP 同意流程、設定頁「隱私」區塊）、明確宣告的 `RECEIVE_BOOT_COMPLETED`，以及 M7 核心流程迴歸
-- 預估時間：約 75–90 分鐘（Phase 0：10 分、A：20 分、B：45 分、C：15 分）。插頁的 60 秒／3 分鐘等待時間，已排進其他檢查項目一起做
+- 預估時間：約 75–90 分鐘（Phase 0：10 分、A：20 分、B：45 分、C：15 分）。插頁的 3 分鐘間隔等待時間，已排進其他檢查項目一起做（2026-12-02 更新：插頁規則改為「只給高度投入者看插頁」，見第 5 節）
 - 依據：`docs/release.md`（0.10.0-4 紀錄、廣告決策）、`android/QA_REPORT_M7.md`（缺陷 #2、#6：背景 App 點 Widget 的路徑）、`ads/*.kt`、`MainActivity.kt`、`AndroidManifest.xml`、`app/build.gradle.kts`
 
 ---
@@ -38,7 +38,8 @@ shot()  { "$ADB" exec-out screencap -p > "$QA/$1.png"; echo "$QA/$1.png"; }
 crash() { "$ADB" logcat -d -b crash; "$ADB" logcat -d | grep -E "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|AbstractMethodError|IncompatibleClassChangeError|VerifyError|ExceptionInInitializerError|Could not create Worker|Could not instantiate"; }
 adlog() { "$ADB" logcat -d -s Ads:* AdsConsent:* BannerAds:* InterstitialAds:* UserMessagingPlatform:*; }
 jobs()  { "$ADB" shell dumpsys jobscheduler $PKG | grep -E "JOB #|Required constraints|Minimum latency|Run time|Period|SystemJobService"; }
-age()   { "$ADB" shell ps -A -o PID,ETIME,NAME | grep onthisday; }   # 行程存活時間 = 插頁 60 秒寬限的計時基準
+age()   { "$ADB" shell ps -A -o PID,ETIME,NAME | grep onthisday; }   # 行程存活時間（插頁規則已不看行程存活時間；用來確認 5.10／5.11 行程是否被殺掉／被 Worker 拉起）
+iad()   { adlog | grep -E "Interstitial (decision|failed)|Host resumed"; }   # 每次「詳情→列表」返回都會印一行 decision：returns、shouldPreload、canShow、loaded
 ```
 
 ### 0.3 模擬器是否能載入廣告（需要有 Google Play 服務）
@@ -71,7 +72,10 @@ cd android
 ./gradlew assembleDebug -PumpDebugGeography=EEA
 cp app/build/outputs/apk/debug/app-debug.apk $QA/debug-EEA.apk
 # B：release、R8 開啟、測試廣告 ID（輸出必須出現「WARNING: -PallowTestAdIdsInRelease=true ...」）
-./gradlew assembleRelease -PallowTestAdIdsInRelease=true
+#    -PinterstitialInstallGraceMinutes=0：關掉「安裝後 24 小時內不顯示插頁」，否則新安裝的 B 整整一天都測不到插頁。
+#    只在 debug 或搭配 allowTestAdIdsInRelease=true 時有效（正式 release 帶這個參數會直接建置失敗）。
+#    A（debug）不帶這個參數，保留 24 小時寬限，給 5.0 驗證用。
+./gradlew assembleRelease -PallowTestAdIdsInRelease=true -PinterstitialInstallGraceMinutes=0
 cp app/build/outputs/apk/release/app-release.apk $QA/release-R8-TESTIDS-NOT-FOR-UPLOAD.apk
 cp app/build/outputs/mapping/release/mapping.txt $QA/mapping-testids.txt   # retrace 用這份，不是 .local-builds 那份
 # 靜態確認：B 確實是測試 ID、版號、權限
@@ -133,7 +137,7 @@ adlog | grep -E "Consent info update failed|Banner failed"; crash
 "$ADB" shell dumpsys activity top | grep -A2 AdView      # 檢查 AdView 的 bounds 高度
 ```
 通過條件：列表顯示快取資料，沒有白畫面；`AdsConsent` 有 `Consent info update failed`（離線預期），App 仍依已存的同意狀態運作；banner 的高度是 0，**底部沒有空白**；`crash` 沒有輸出；詳情→返回列表**不出現插頁**（未載入就直接 return）。
-接著執行 `"$ADB" shell cmd connectivity airplane-mode disable`，等 10 秒，然後從列表點進任一詳情：詳情頁 banner 會重新載入並出現。**觀察項 H3**：列表頁上那個已失敗的 AdView 不會自己重試，要離開再回到列表（重新 compose）才會出現。只記錄，不算缺陷。
+接著執行 `"$ADB" shell cmd connectivity airplane-mode disable`，等 10 秒，然後從列表點進任一詳情：詳情頁 banner 會重新載入並出現。**H3（已修正，2026-12-02）**：留在列表頁不動，恢復網路後列表頁的 banner 也要在約 30 秒內自己出現（`adlog` 出現 `Retrying banner load`；網路回來時觸發，距上次嘗試不足 30 秒就延到滿 30 秒再試一次）。另驗：離線時 Home → 開網路 → 從最近使用切回，banner 也會重試（onResume 觸發）。全程 `adlog` 不可出現持續重複的 `Retrying banner load`（不是輪詢）。
 
 ---
 
@@ -157,7 +161,7 @@ adlog | grep -E "Consent info update failed|Banner failed"; crash
 ### B.2 不使用模擬地區：沒有隱私選項入口
 設定頁 → `ui | grep -oE 'text="隱私[^"]*"'` → 預期**只有**「隱私」與「隱私權政策」，**沒有**「隱私選項」。點「隱私權政策」的行為與 2.6 相同。
 
-### 4. Banner 版位、insets、收合、旋轉（在等待插頁計時的空檔做，見 5.2）
+### 4. Banner 版位、insets、收合、旋轉（在等待插頁 3 分鐘間隔的空檔做，見 5.3／5.4）
 
 | 步驟 | 指令／操作 | 通過條件 |
 |---|---|---|
@@ -171,22 +175,30 @@ adlog | grep -E "Consent info update failed|Banner failed"; crash
 
 ### 5. 插頁時機（核心；全程用 `acts` 判斷：出現 `com.google.android.gms.ads.AdActivity` 就表示插頁有顯示）
 
-插頁規則：只在「詳情→列表」的返回時觸發；行程啟動 60 秒內不顯示；每 3 分鐘最多 1 次；返回會離開 App 時不顯示；Activity 不是 RESUMED 時不顯示。
+插頁規則（2026-12-02 使用者決定「只給高度投入者看插頁」，取代原本的「行程啟動 60 秒內不顯示、每 3 分鐘最多 1 次」）：
+- 只在 App 內「詳情→列表」的返回時判斷（←、系統返回、預測返回手勢都算）。
+- **session** ＝ App 的一次前景期間：App 從背景／未啟動變成可見（桌面圖示、點 Widget、從最近使用切回）就開始新 session，返回次數歸零。語言切換、旋轉造成的 Activity 重建不算新 session；插頁本身（AdActivity）也不會結束 session。Widget／WorkManager 在背景拉起行程**不算** session。
+- 同一個 session 內累積 **≥ 3 次**「詳情→列表」返回才可能顯示（最早在第 3 次返回時）；每個 session **最多 1 次**。
+- 兩次插頁之間至少 **3 分鐘**（跨 session；也跨行程——上次顯示時間會存到 SharedPreferences）。
+- **安裝後 24 小時內**不顯示（B 建置用 `-PinterstitialInstallGraceMinutes=0` 關掉，見 0.4；A（debug）保留）。
+- 既有保護不變：返回會離開 App、同意表單顯示中、`canRequestAds` 為 false、Activity 不是 RESUMED、廣告還沒載入時都不顯示；導覽從不等廣告。
+- 預載：session 內第 2 次返回時才開始載入（`iad` 看得到 `shouldPreload=true`），之前不發插頁請求。載入超過 55 分鐘未使用的廣告會丟棄重載。
+- 每次返回 `iad` 都會印一行 `Interstitial decision: returns=… shouldPreload=… canShow=… loaded=…`，判斷不符預期時先看這行。
 
 | 步驟 | 操作 | 通過條件 |
 |---|---|---|
-| 5.1 寬限期（←）| `"$ADB" shell am force-stop $PKG; "$ADB" shell am start -n $ACT`；`age` 記下 T0；在 T<50 秒內：點一筆 → 點畫面上的 ← → `acts` | 沒有 AdActivity |
-| 5.1b 寬限期（系統返回）| 同樣在 T<60 秒內：詳情 → `"$ADB" shell input keyevent 4` → `acts` | 沒有 AdActivity |
-| 5.2 第一次顯示 | 用 `age` 確認 ETIME > 1:05 → 詳情 → ← → 2 秒內 `acts; shot interstitial` | **出現 AdActivity（Test Ad 插頁）**，畫面上它蓋住的是列表。手動點 X 關閉，記下 T1。如果沒出現，查 `adlog \| grep Interstitial`（failed to load 的 code 2 表示網路問題，可能是公司 proxy，屬環境問題）|
-| 5.3 頻率上限 | T1 之後立刻做詳情→系統返回；T1+2 分時再做一次（中間可以做第 4 節）| 兩次都沒有 AdActivity。中間做 4.6 的旋轉後仍然受上限限制（policy 是 singleton，Activity 重建不會重置）|
-| 5.4 3 分鐘後 | T1+3:05 → 詳情 → 系統返回 | 出現 AdActivity → 關閉，記下 T2 |
+| 5.0 安裝後 24 小時寬限（**在 Phase A 做**，debug 建置，寬限有效）| 同意後：詳情→← 重複 4 次 → `acts; iad` | 4 次都沒有 AdActivity；`iad` 第 3、4 次為 `returns=3/4 shouldPreload=false canShow=false`（寬限期內連預載都不做）|
+| 5.1 少於 3 次不顯示 | （B 建置）`"$ADB" shell am force-stop $PKG; "$ADB" shell am start -n $ACT` → 點一筆 → 畫面上的 ← → 再點一筆 → `"$ADB" shell input keyevent 4`（系統返回）→ `acts; iad` | 兩次都沒有 AdActivity；`iad` 為 `returns=1 shouldPreload=false`、`returns=2 shouldPreload=true`（第 2 次才開始預載）。行程剛啟動也沒關係，規則不再看行程存活時間 |
+| 5.2 第一次顯示（第 3 次返回）| 接續 5.1，等 5 秒讓預載完成 → 點第三筆 → ← → 2 秒內 `acts; shot interstitial` | **出現 AdActivity（Test Ad 插頁）**，蓋住的是列表。點 X 關閉，記下 T1。沒出現時看 `iad` 的 `loaded`（false＝還沒載完；`adlog \| grep Interstitial` 有 failed to load code 2＝網路／公司 proxy，屬環境問題，再做第 4 次返回應該會出現）|
+| 5.3 每個 session 最多 1 次 | 同一個 session（不要離開 App）：再做 3 次詳情→返回；然後做第 4 節（banner）直到超過 T1+3:05，再做一次詳情→返回。中間做 4.6 旋轉 | 全部沒有 AdActivity（本 session 已顯示過；旋轉造成的 Activity 重建不是新 session）。`iad` 的 `canShow=false`、`shouldPreload=false`（不浪費請求）|
+| 5.4 跨 session 的 3 分鐘間隔 | 新的插頁：Home → 點桌面圖示（新 session）→ 3 次詳情→返回 → 出現插頁，關閉，記下 T2。立刻 Home → 點桌面圖示（新 session）→ 3 次詳情→返回 | 第二個 session 的第 3 次返回**沒有** AdActivity（`canShow=false`，距 T2 不到 3 分鐘）。等到 T2+3:05 後在**同一個 session** 再做一次詳情→返回 → 出現 AdActivity（本 session 還沒顯示過、返回數已 ≥ 3）→ 關閉，記下 T3 |
 | 5.5 返回離開 App | 在列表頁 `"$ADB" shell input keyevent 4; sleep 2; acts` | 回到桌面；**沒有** AdActivity；`Hist #` 裡沒有 onthisday |
-| 5.6 Widget 冷啟動路徑 | （需要 Widget，見 9.1）`am force-stop` → **手動點 Widget** → 詳情（`acts`：一個 MainActivity）→ 在 60 秒內按 ← → 列表 → 再按一次返回 | 第一次返回到列表，沒有 AdActivity（寬限期內）；第二次返回離開 App，沒有 AdActivity |
-| 5.7 背景時從 Widget 進入詳情 A→B | 讓行程存活超過 60 秒，並在 T2+3 分之後：App 停在**詳情 A** → Home → **手動點 Widget**（不同事件）→ `acts` | 切到詳情 B 的過程中**不出現**插頁（`navigate(B){popUpTo(List)}` 不應被 listener 當成「詳情→列表」）；只有一個 MainActivity（M7 #6 的迴歸）。之後按 ← → 列表 → 依上限規則可能出現插頁，這是規格允許的 |
-| 5.8 返回與 Home 搶時間 | 詳情頁執行 `"$ADB" shell "input keyevent 4; input keyevent 3"`；等 3 秒 `acts` | topResumed 是桌面；**插頁不可在 App 外（桌面上）跳出**，也不可把 App 拉回前景 |
-| 5.9 **插頁顯示中按 Home，再點 Widget（推測缺陷 H1）** | 讓插頁出現（等上限解除）→ 不關閉，直接按 Home → **手動點 Widget** → `"$ADB" shell dumpsys activity activities \| grep -E "Hist #\|numActivities"` | 預期：同一個 Task 裡**只有一個** MainActivity，畫面是 Widget 的事件詳情，返回兩次就離開 App，中途不會再跳出殘留的插頁。**疑慮**：AdActivity 在 Task 頂端時 `singleTop` 不生效（MainActivity.kt 記載的已知缺口），可能疊出第二個 MainActivity，變成 `[Main, AdActivity, Main]`，返回時跑出舊插頁。若重現，依缺陷範本以 Major 開單。對照組：同樣情境改點桌面圖示，預期回到仍在顯示的插頁 |
-| 5.10 行程被系統回收 | 詳情頁 → Home → `"$ADB" shell am kill $PKG` → `age`（應為空）→ 從最近使用列表切回（還原到詳情）→ 60 秒內按返回 | 還原到詳情頁；返回到列表，沒有插頁（新行程的寬限期）；沒有 crash |
-| 5.11 **行程由背景工作啟動（觀察項 H2）** | App 在背景時執行 `am kill` → `jobs` 找出輪播 job id → `"$ADB" shell cmd jobscheduler run -f $PKG <rotationJobId>` → `age` 確認行程已被 Worker 拉起 → 等 70 秒 → 點桌面圖示 → 詳情 → 立刻返回 | 預期**很可能**一進 App 就顯示插頁：60 秒是從「行程啟動」算，不是從「使用者開啟 App」算。Widget 每 15 分鐘就會拉起行程，實務上寬限期常常已經用完。程式行為符合字面規格，但很可能違背「每次開 App 前一分鐘無廣告」的本意，需要**使用者決定**是否改從 Activity 首次 onCreate／onStart 起算 |
+| 5.6 Widget 冷啟動路徑（典型使用者）| （需要 Widget，見 9.1）`am force-stop` → **手動點 Widget** → 詳情（`acts`：一個 MainActivity）→ ← → 列表 → 再按一次返回 | 第一次返回到列表，沒有 AdActivity（`returns=1`）；第二次返回離開 App，沒有 AdActivity。「點 Widget→看詳情→離開」永遠不會看到插頁 |
+| 5.7 背景時從 Widget 進入詳情 A→B（H4）| T3+3 分之後：本 session 先做 2 次詳情→返回，再停在**詳情 A** → Home → **手動點 Widget**（不同事件）→ `acts; iad` → ← → `iad` | 切到詳情 B 的過程中**不出現**插頁，`iad` 沒有新增 decision 行（`navigate(B){popUpTo(List)}` 只派送 B，不算「詳情→列表」）；只有一個 MainActivity（M7 #6 迴歸）。Home→點 Widget 是新 session，所以之後按 ← 的 `iad` 是 `returns=1`，不出現插頁 |
+| 5.8 返回與 Home 搶時間 | 讓 session 達到可顯示狀態（距上次插頁 > 3 分；先做 2 次詳情→返回並等 5 秒預載）→ 第 3 筆詳情頁執行 `"$ADB" shell "input keyevent 4; input keyevent 3"`；等 3 秒 `acts` | topResumed 是桌面；**插頁不可在 App 外（桌面上）跳出**，也不可把 App 拉回前景 |
+| 5.9 **插頁顯示中按 Home，再點 Widget（H1，已修正待驗）** | 讓插頁出現 → 不關閉，直接按 Home → **手動點 Widget** → `"$ADB" shell dumpsys activity activities \| grep -E "Hist #\|numActivities"`；之後返回兩次 | 同一個 Task 裡**只有一個** MainActivity、**沒有** AdActivity（Widget 的 Intent 帶 `NEW_TASK\|CLEAR_TOP\|SINGLE_TOP`：清掉 MainActivity 上面的 AdActivity，再以 onNewIntent 交給原本那個 MainActivity）；畫面是 Widget 的事件詳情；返回兩次就離開 App，中途不會跳出殘留的插頁。接著 `iad` 可能出現 `Host resumed while an interstitial was marked showing`（SDK 沒回報關閉時的保護，屬正常）。**再確認沒有卡住**：3 分鐘後新 session 做 3 次詳情→返回，插頁要能再出現。對照組：同樣情境改點桌面圖示，預期回到仍在顯示的插頁（launcher Intent 不帶 CLEAR_TOP，這是預期行為）|
+| 5.10 行程被系統回收 | (a) 詳情頁 → Home → `"$ADB" shell am kill $PKG` → `age`（應為空）→ 從最近使用切回（還原到詳情）→ 按返回。(b) 讓插頁顯示並關閉，記下 T4 → Home → `am kill` → 1 分鐘內點桌面圖示 → 3 次詳情→返回 → 等到 T4+3:05 → 再一次詳情→返回 | (a) 還原到詳情頁；返回到列表沒有插頁（新 session，`returns=1`）；沒有 crash。(b) T4+3 分內的第 3 次返回**沒有**插頁（間隔跨行程保留，靠持久化的上次顯示時間）；T4+3:05 後那次返回出現插頁 |
+| 5.11 行程由背景工作啟動（H2，已修正待驗）| App 在背景時執行 `am kill` → `jobs` 找出輪播 job id → `"$ADB" shell cmd jobscheduler run -f $PKG <rotationJobId>` → `age` 確認行程已被 Worker 拉起 → 等 70 秒 → 點桌面圖示 → 詳情 → 立刻返回 | **不出現**插頁（`returns=1`）。背景拉起行程不開始 session，也不再有「行程啟動 60 秒」這條規則 |
 
 **預測返回手勢只能在實機上測（見 C.2）。** API 34 模擬器在 manifest 沒有 `android:enableOnBackInvokedCallback` 的情況下不會啟用；Android 16 搭配 targetSdk 36 時預設啟用。
 
@@ -196,7 +208,7 @@ adlog | grep -E "Consent info update failed|Banner failed"; crash
 |---|---|---|
 | 6.1 | 列表有 banner → 設定 → English → 返回 → `shot en-list` | UI 與事件內容都是英文；banner 重新出現（Activity 重建後 AdView 重建），底部沒有空白；**不出現插頁**（設定→列表不是觸發條件）|
 | 6.2 | 英文 → 中文 → 英文 → 中文，連續切 4 次，再執行 `"$ADB" shell dumpsys meminfo $PKG \| grep -E "Activities\|WebViews\|AppContexts"` | `crash` 沒有輸出；Activities 數量不會隨切換次數線性增加（≤ 2 算可接受，記錄數值），以排除 AdView 讓 Activity 洩漏 |
-| 6.3 | 英文模式下：詳情 → 返回（上限允許時）| 插頁正常顯示並能關閉（重建後的 `this` 仍是有效的 Activity），沒有 crash |
+| 6.3 | 英文模式下（間隔允許時，且用新 session）：詳情→返回 3 次；切語言前已累積的返回次數會保留（Activity 重建不是新 session）| 插頁正常顯示並能關閉（重建後的 `this` 仍是有效的 Activity），沒有 crash |
 | 6.4 | Widget 的語言 | 切換語言後，下一次輪播（或 9.2 的強制執行）時 Widget 顯示對應語言 |
 
 ### 8. WorkManager 與廣告 SDK 共存
@@ -250,7 +262,7 @@ jobs > $QA/jobs-after-reboot.txt; cat $QA/jobs-after-reboot.txt
 1. **C.1 安裝**：`"$ADB" -s <phone> install $QA/release-R8-TESTIDS-NOT-FOR-UPLOAD.apk`（測試 ID，安全）→ 冷啟動，Test Ad banner 正常、`crash` 沒有輸出 → 放好 Widget（OEM 桌面）。
 2. **C.2 預測返回（Android 15 以上，最好是 16）**：開發人員選項開啟「預測返回動畫」（或 `adb shell settings put global enable_back_animation 1`）。
    - 詳情頁從左緣滑動，**拖到一半後放回去取消**：不導航、不出現插頁。
-   - 完整滑完一次返回：回到列表；上限允許時出現插頁（行為與 ←、系統返回一致）。
+   - 完整滑完一次返回：回到列表；若這是本 session 第 3 次以上的返回且規則允許，出現插頁（行為與 ←、系統返回一致，計入返回次數）。
    - 在列表頁做返回手勢：預覽回桌面、離開 App，沒有插頁。
 3. **C.3 背景路徑（使用者最常抓到 bug 的地方）**：在手機上重做 5.7、5.9（插頁顯示中按 Home 再點 Widget）、5.10（切到別的 App 玩一陣子再從最近使用切回），以及「App 在背景、停在設定頁時點 Widget」。每次都用 `adb shell dumpsys activity activities | grep -E "Hist #|numActivities"` 確認只有一個 MainActivity，並且返回兩次就離開 App。
 4. **C.4（選做）真實 ID 成品**：只有在 AdMob 後台 → 設定 → 測試裝置**已登錄這支手機**時才做。用 bundletool 從 `.local-builds/0.10.0-4/app-release.aab` 產生 APK 並安裝（本機目前**沒有 bundletool**，要另外下載）。打開後 banner **必須帶有「Test mode」標示**；沒有標示就立刻關閉 App 並解除安裝，**不要點**。只看一眼「真實 App ID 能啟動、不 crash」即可。
@@ -263,7 +275,7 @@ jobs > $QA/jobs-after-reboot.txt; cat $QA/jobs-after-reboot.txt
 ```
 #N（Blocker/Major/Minor/Low）— 標題
 - 建置：release-R8-TESTIDS / debug-EEA，commit ff11afc；裝置：emulator-5554 API 34 google_apis / 實機型號 Android X
-- 前置狀態：（行程存活時間 age、上次插頁時間、語言、導覽模式）
+- 前置狀態：（本 session 的返回次數與 `iad` 最後一行、上次插頁時間、是否為新安裝（24 小時寬限）、語言、導覽模式）
 - 重現步驟：1… 2… 3…
 - 預期結果：（引用本計畫的步驟編號與通過條件）
 - 實際結果：（附 dumpsys activity activities 的 Hist 段落、截圖路徑、logcat；若 crash，附 retrace 結果）
@@ -273,8 +285,8 @@ jobs > $QA/jobs-after-reboot.txt; cat $QA/jobs-after-reboot.txt
 
 ## 程式碼審查時預先標記的風險（測試時優先確認）
 
-- **H1（5.9／C.3）**：插頁的 `AdActivity` 位於同一個 Task 頂端時，`singleTop` 不生效，從 Widget 點入可能疊出第二個 MainActivity。這是 M7 #6 的已知缺口，加入插頁後變得容易觸發。
-- **H2（5.11）**：60 秒寬限期從行程啟動起算，而 Widget／WorkManager 經常在背景拉起行程，所以使用者開 App 時寬限期往往已經過了。需要使用者決定規格。
-- **H3（3）**：banner 首次載入失敗（離線）後，恢復網路也不會自動重試，要重新 compose 才會出現。屬觀察項。
-- **H4（5.7）**：Widget 在詳情 A 時點入詳情 B，不應誤觸發插頁。
+- **H1（5.9／C.3）— 已修正（2026-12-02），待裝置驗證**：插頁的 `AdActivity` 在 Task 頂端時 `singleTop` 不生效，從 Widget 點入會疊出第二個 MainActivity。修正：Widget 改用 Glance `actionStartActivity(Intent)`，Intent 帶 `NEW_TASK|CLEAR_TOP|SINGLE_TOP`，清掉 AdActivity 並以 onNewIntent 交給原本的 MainActivity（`widget/HistoryWidget.kt`）。`InterstitialAdManager` 另在 MainActivity onResume 時清除殘留的「顯示中」旗標，避免 SDK 沒回報關閉而永遠不再顯示。這也一併補上 M7 #6 記錄的「MainActivity 存在但不在 Task 頂端」缺口。
+- **H2（5.11）— 規格已改（2026-12-02）**：「行程啟動 60 秒寬限」整條移除。改為以前景 session 計算返回次數（`ProcessLifecycleOwner` ON_START），背景拉起行程不影響；另加安裝後 24 小時寬限。
+- **H3（3）— 已修正（2026-12-02），待裝置驗證**：banner 載入失敗後，在網路恢復（ConnectivityManager 預設網路回呼，只在畫面 STARTED 時註冊）或畫面 onResume 時重試；兩次嘗試至少間隔 30 秒，不輪詢。
+- **H4（5.7）— 邏輯已有單元測試**：Widget 在詳情 A 時點入詳情 B 不算「詳情→列表」（`DetailToListReturnDetectorTest`、`InterstitialFrequencyPolicyTest.widgetTapIntoAnotherDetailIsNotCountedAsAReturn`）。NavController 只派送 popUpTo 後最終目的地這點仍需裝置驗證（5.7）。另外，要點 Widget 必須先回桌面，回來就是新 session，返回次數歸零，所以這條路徑實務上更不可能觸發插頁。
 - 首次安裝就離線時：`canRequestAds` 為 false，整個 session 都沒有廣告，直到下次 Activity 建立。這是預期行為（安全的失敗模式），不算缺陷。

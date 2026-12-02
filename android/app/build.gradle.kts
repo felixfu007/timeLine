@@ -80,6 +80,34 @@ gradle.taskGraph.whenReady {
     }
 }
 
+// Interstitial "no interstitials in the first 24 h after install" rule (ads/InterstitialFrequencyPolicy.kt)
+// makes a freshly installed test build useless for interstitial QA for a whole day, and moving the
+// device clock instead would also change "today's" events. QA-only override, in minutes:
+//   ./gradlew assembleDebug -PinterstitialInstallGraceMinutes=0
+//   ./gradlew assembleRelease -PallowTestAdIdsInRelease=true -PinterstitialInstallGraceMinutes=0
+// Honored in debug, and in release ONLY together with -PallowTestAdIdsInRelease=true (a build that
+// must never be uploaded anyway); any other release packaging with it set FAILS below, so a
+// shortened grace can't reach Play.
+val interstitialInstallGraceMinutesOverride: Long? =
+    providers.gradleProperty("interstitialInstallGraceMinutes").orNull?.let {
+        it.toLongOrNull()?.takeIf { minutes -> minutes >= 0 }
+            ?: throw GradleException("-PinterstitialInstallGraceMinutes must be a non-negative integer, got '$it'")
+    }
+val defaultInterstitialInstallGraceMillis = 24L * 60 * 60 * 1000
+fun interstitialInstallGraceMillisField(allowOverride: Boolean): String =
+    "${if (allowOverride && interstitialInstallGraceMinutesOverride != null) interstitialInstallGraceMinutesOverride * 60_000L else defaultInterstitialInstallGraceMillis}L"
+
+gradle.taskGraph.whenReady {
+    val releasePackagingTasks = setOf("assembleRelease", "bundleRelease", "packageRelease", "packageReleaseBundle")
+    if (allTasks.none { it.project == project && it.name in releasePackagingTasks }) return@whenReady
+    if (interstitialInstallGraceMinutesOverride != null && !allowTestAdIdsInRelease) {
+        throw GradleException(
+            "-PinterstitialInstallGraceMinutes is for QA builds only: in release it requires " +
+                "-PallowTestAdIdsInRelease=true (a NOT-for-upload build)."
+        )
+    }
+}
+
 // Optional UMP (consent) debug hook, debug builds only, OFF unless explicitly requested:
 //   ./gradlew assembleDebug -PumpDebugGeography=EEA [-PumpTestDeviceHashedId=<id from logcat>]
 // Values: EEA, REGULATED_US_STATE, OTHER (UMP deprecated NOT_EEA in favor of OTHER). Emulators are test devices automatically; a
@@ -103,8 +131,8 @@ android {
         minSdk = 26
         // Play requires new apps/updates to target API 36+ (answer/11926878, read 2026-12-01).
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.10.0"
+        versionCode = 5
+        versionName = "0.10.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -149,6 +177,10 @@ android {
             )
             buildConfigField("String", "UMP_DEBUG_GEOGRAPHY", "\"\"")
             buildConfigField("String", "UMP_TEST_DEVICE_HASHED_ID", "\"\"")
+            buildConfigField(
+                "long", "INTERSTITIAL_INSTALL_GRACE_MILLIS",
+                interstitialInstallGraceMillisField(allowOverride = useTestIds)
+            )
         }
         debug {
             isMinifyEnabled = false
@@ -158,6 +190,10 @@ android {
             buildConfigField("String", "ADMOB_INTERSTITIAL_AD_UNIT_ID", "\"$admobTestInterstitialUnitId\"")
             buildConfigField("String", "UMP_DEBUG_GEOGRAPHY", "\"$umpDebugGeography\"")
             buildConfigField("String", "UMP_TEST_DEVICE_HASHED_ID", "\"$umpTestDeviceHashedId\"")
+            buildConfigField(
+                "long", "INTERSTITIAL_INSTALL_GRACE_MILLIS",
+                interstitialInstallGraceMillisField(allowOverride = true)
+            )
         }
     }
 
@@ -193,6 +229,9 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    // ProcessLifecycleOwner: interstitial "session" = one app foreground period
+    // (ads/InterstitialFrequencyPolicy.kt). Already transitive; declared since we use it directly.
+    implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
     implementation(platform(libs.androidx.compose.bom))

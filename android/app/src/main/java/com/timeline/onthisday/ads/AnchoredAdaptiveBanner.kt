@@ -1,5 +1,8 @@
 package com.timeline.onthisday.ads
 
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -78,11 +81,63 @@ fun AnchoredAdaptiveBanner(adUnitId: String, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Retry after a failed load (QA H3 — previously a banner that failed offline stayed collapsed
+ * until the screen was recomposed). The SDK auto-refreshes a banner that *has* loaded, but never
+ * retries one whose load failed, so this does, triggered by two events only — no polling timer:
+ * - the default network becoming available (ConnectivityManager callback, registered only while
+ *   this AdView is in composition *and* the host is at least STARTED, so nothing runs in the
+ *   background); `onAvailable` fires once per network switch, not continuously;
+ * - the host resuming (user came back to the app — covers no-fill and other non-network errors).
+ * Each is gated on "last load failed, none in flight" and at most one attempt per
+ * [MIN_RETRY_INTERVAL_MILLIS], so flapping connectivity or rapid resume/pause can't turn into a
+ * request loop. A trigger that arrives inside that window (typical: offline load fails, network
+ * returns a few seconds later) isn't dropped but deferred to the end of the window — at most one
+ * such deferred retry is pending at a time, and it re-checks the gates (and that the AdView still
+ * exists and the host is still STARTED — never a request from the background) when it runs. If
+ * that retry fails too, nothing more happens until the next trigger.
+ * `ACCESS_NETWORK_STATE` is merged in by play-services-ads (AndroidManifest.xml comment).
+ * Main-thread only.
+ */
+private class BannerRetryState {
+    var isLoading = false
+    var lastLoadFailed = false
+    var isDisposed = false
+    var isHostStarted = false
+    private var lastAttemptAtMillis = 0L
+    private var deferredRetryPending = false
+
+    fun load(adView: AdView) {
+        isLoading = true
+        lastLoadFailed = false
+        lastAttemptAtMillis = SystemClock.elapsedRealtime()
+        adView.loadAd(AdRequest.Builder().build())
+    }
+
+    fun retryIfNeeded(adView: AdView) {
+        if (isDisposed || !isHostStarted || !lastLoadFailed || isLoading) return
+        val sinceLastAttempt = SystemClock.elapsedRealtime() - lastAttemptAtMillis
+        if (sinceLastAttempt < MIN_RETRY_INTERVAL_MILLIS) {
+            if (!deferredRetryPending) {
+                deferredRetryPending = true
+                adView.postDelayed({
+                    deferredRetryPending = false
+                    retryIfNeeded(adView)
+                }, MIN_RETRY_INTERVAL_MILLIS - sinceLastAttempt)
+            }
+            return
+        }
+        Log.d(TAG, "Retrying banner load")
+        load(adView)
+    }
+}
+
 @Composable
 private fun BannerAdView(adUnitId: String, widthDp: Int) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isLoaded by remember { mutableStateOf(false) }
+    val retryState = remember { BannerRetryState() }
 
     val adView = remember {
         AdView(context).apply {
@@ -91,28 +146,65 @@ private fun BannerAdView(adUnitId: String, widthDp: Int) {
             adListener = object : AdListener() {
                 override fun onAdLoaded() {
                     isLoaded = true
+                    retryState.isLoading = false
+                    retryState.lastLoadFailed = false
                 }
 
                 override fun onAdFailedToLoad(error: LoadAdError) {
                     Log.d(TAG, "Banner failed to load (${error.code}): ${error.message}")
                     isLoaded = false
+                    retryState.isLoading = false
+                    retryState.lastLoadFailed = true
                 }
             }
-            loadAd(AdRequest.Builder().build())
+            retryState.load(this)
         }
     }
 
     DisposableEffect(adView, lifecycleOwner) {
+        val connectivityManager = context.getSystemService(ConnectivityManager::class.java)
+        val networkCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                // Called on ConnectivityThread; AdView must be driven from the main thread.
+                adView.post { retryState.retryIfNeeded(adView) }
+            }
+        }
+        var networkCallbackRegistered = false
+        fun registerNetworkCallback() {
+            if (networkCallbackRegistered || connectivityManager == null) return
+            networkCallbackRegistered = runCatching {
+                connectivityManager.registerDefaultNetworkCallback(networkCallback)
+            }.isSuccess
+        }
+        fun unregisterNetworkCallback() {
+            if (!networkCallbackRegistered) return
+            runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
+            networkCallbackRegistered = false
+        }
+
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> adView.resume()
+                Lifecycle.Event.ON_START -> {
+                    retryState.isHostStarted = true
+                    registerNetworkCallback()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    adView.resume()
+                    retryState.retryIfNeeded(adView)
+                }
                 Lifecycle.Event.ON_PAUSE -> adView.pause()
+                Lifecycle.Event.ON_STOP -> {
+                    retryState.isHostStarted = false
+                    unregisterNetworkCallback()
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            unregisterNetworkCallback()
+            retryState.isDisposed = true
             adView.destroy()
         }
     }
@@ -131,3 +223,6 @@ private fun BannerAdView(adUnitId: String, widthDp: Int) {
 }
 
 private const val TAG = "BannerAds"
+
+/** Floor between two banner load attempts triggered by [BannerRetryState]. */
+private const val MIN_RETRY_INTERVAL_MILLIS: Long = 30_000L

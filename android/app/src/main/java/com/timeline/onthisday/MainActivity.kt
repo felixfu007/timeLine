@@ -27,6 +27,7 @@ import androidx.navigation.navArgument
 import com.timeline.onthisday.ads.AdUnitIds
 import com.timeline.onthisday.ads.AdsConsentManager
 import com.timeline.onthisday.ads.AnchoredAdaptiveBanner
+import com.timeline.onthisday.ads.DetailToListReturnDetector
 import com.timeline.onthisday.ads.InterstitialAdManager
 import com.timeline.onthisday.ads.MobileAdsInitializer
 import com.timeline.onthisday.ui.AppDestinations
@@ -58,13 +59,18 @@ import kotlinx.coroutines.launch
  * the existing top instance via [onNewIntent] instead of creating a new one, combined with
  * [pendingWidgetNavigation] — a `mutableStateOf` read by [OnThisDayNavHost] — so both the
  * `onCreate` path (cold start / new Task) and the `onNewIntent` path (Widget tapped while this
- * Activity is already on top) drive the exact same "push detail route" navigation effect. Known
- * remaining gap: if `MainActivity` exists in the Task but is *not* currently at the top (e.g. the
- * user navigated to another app and back without MainActivity being killed), `singleTop` does not
- * apply and the system still creates a new instance — Glance's `actionStartActivity` does not
- * currently expose a way to attach `FLAG_ACTIVITY_CLEAR_TOP`/`FLAG_ACTIVITY_SINGLE_TOP` to the
- * Intent it builds, so this more marginal scenario is left as a known limitation rather than
- * blocking this fix (see QA_REPORT_M7.md 十).
+ * Activity is already on top) drive the exact same "push detail route" navigation effect.
+ *
+ * The gap that remained (QA_REPORT_M7.md 十; QA_PLAN_0.10.0.md H1): `singleTop` only applies when
+ * MainActivity is at the *top* of its Task. Since 0.10.0 the AdMob SDK's `AdActivity` (the
+ * interstitial) runs in this Task on top of MainActivity, so "interstitial showing → Home → tap
+ * Widget" would stack a second MainActivity (`[Main, AdActivity, Main]`). Closed by having the
+ * Widget launch an explicit Intent with `NEW_TASK | CLEAR_TOP | SINGLE_TOP` (Glance's
+ * `actionStartActivity(Intent)` overload — see widget/HistoryWidget.kt): CLEAR_TOP finishes
+ * whatever sits above the existing MainActivity (the `AdActivity`), and SINGLE_TOP makes the
+ * system deliver the Intent to that same instance via [onNewIntent] instead of recreating it.
+ * The navigation handling below is unchanged. InterstitialAdManager's "showing" flag is cleared
+ * via [onResume] in case the SDK doesn't report the externally-finished ad as dismissed.
  *
  * M6: adds a third destination, [AppDestinations.SETTINGS_ROUTE] (language F-07, rotation
  * interval F-05; category filter F-08 UI skeleton is out of scope for M6, see ANALYSIS.md 四
@@ -78,7 +84,8 @@ import kotlinx.coroutines.launch
  * Ads (方案 B, 2026-12-02 — docs/release.md 廣告決策): this Activity owns the UMP consent flow and
  * the ads start-up sequence ([startAdsAfterConsent]), because UMP's forms and interstitials both
  * need a live Activity; the actual logic lives in the `ads/` singletons. Banners on the list and
- * detail screens, an interstitial on detail → list back navigation, privacy entries in Settings.
+ * detail screens, an interstitial on detail → list back navigation (only for engaged sessions —
+ * ads/InterstitialFrequencyPolicy.kt), privacy entries in Settings.
  * The home-screen Widget never shows ads.
  */
 @AndroidEntryPoint
@@ -121,7 +128,7 @@ class MainActivity : AppCompatActivity() {
                         showPrivacyOptionsEntry = privacyOptionsRequired,
                         onPrivacyOptionsClick = { adsConsentManager.showPrivacyOptionsForm(this) },
                         onReturnedFromDetailToList = {
-                            interstitialAdManager.maybeShowAfterReturningToList(this)
+                            interstitialAdManager.onReturnedFromDetailToList(this)
                         }
                     )
                 }
@@ -136,8 +143,10 @@ class MainActivity : AppCompatActivity() {
      * 2. As soon as `canRequestAds` is true — immediately for returning users with stored
      *    consent, or after the form for new ones — initialize the Mobile Ads SDK (once per process,
      *    off the main thread; [MobileAdsInitializer]).
-     * 3. Once the SDK is ready, preload the interstitial. Banners are gated on the same two flags
-     *    in [setContent].
+     * 3. Once the SDK is ready, preload the interstitial *if the session is already close to
+     *    eligible* (normally it isn't at this point — loading then starts on the 2nd Detail → List
+     *    return; this call only covers the SDK becoming ready late in a session). Banners are
+     *    gated on the same two flags in [setContent].
      * Never anything ad-related before step 2's condition holds. `first { it }` makes each step
      * one-shot per Activity instance; the singletons make repeats (Activity recreate) no-ops.
      */
@@ -151,14 +160,27 @@ class MainActivity : AppCompatActivity() {
             combine(adsConsentManager.canRequestAds, mobileAdsInitializer.isReady) { canRequest, ready ->
                 canRequest && ready
             }.first { it }
-            interstitialAdManager.preload()
+            interstitialAdManager.preloadIfEligible()
         }
+    }
+
+    // QA H1: lets InterstitialAdManager clear a stale "showing" flag if its AdActivity was
+    // finished from outside (CLEAR_TOP from a Widget tap) without a dismiss callback.
+    override fun onPause() {
+        super.onPause()
+        interstitialAdManager.onHostPaused()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        interstitialAdManager.onHostResumed()
     }
 
     /**
      * Invoked instead of a fresh [onCreate] when `singleTop` finds this Activity already at the
-     * top of its Task (see this class's kdoc). Updates [pendingWidgetNavigation] with a *new*
-     * [WidgetNavigationRequest] (unique `requestId` per tap, even for the same `eventId`) so
+     * top of its Task, or — for Widget taps — when CLEAR_TOP|SINGLE_TOP has just cleared the
+     * activities above it, e.g. an interstitial's AdActivity (see this class's kdoc). Updates
+     * [pendingWidgetNavigation] with a *new* [WidgetNavigationRequest] (unique `requestId` per tap, even for the same `eventId`) so
      * [OnThisDayNavHost]'s `LaunchedEffect` fires again and pushes the detail route for whichever
      * event was just tapped on the Widget — including the edge case of tapping the same
      * currently-displayed event twice in a row.
@@ -245,17 +267,20 @@ private fun OnThisDayNavHost(
     // overriding NavHost's own predictive-back handling. It can only fire for *in-app* back
     // navigation: back from a Detail that is the only entry would finish the Activity instead
     // (no destination change), and the Widget's navigate(Detail) { popUpTo(List) } dispatches only
-    // its final Detail destination. Navigation itself has already completed when this runs, so
-    // the user is never blocked waiting for an ad (InterstitialAdManager's kdoc).
+    // its final Detail destination (QA H4; route logic + tests in DetailToListReturnDetector).
+    // Navigation itself has already completed when this runs, so the user is never blocked
+    // waiting for an ad (InterstitialAdManager's kdoc). Every return is reported — the manager
+    // counts them for the "≥ 3 returns per session" rule and decides whether to show.
     val currentOnReturnedFromDetailToList by rememberUpdatedState(onReturnedFromDetailToList)
     DisposableEffect(navController) {
-        var previousRoute: String? = null
+        val detector = DetailToListReturnDetector(
+            detailRoute = AppDestinations.DETAIL_ROUTE,
+            listRoute = AppDestinations.LIST_ROUTE
+        )
         val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
-            val route = destination.route
-            if (previousRoute == AppDestinations.DETAIL_ROUTE && route == AppDestinations.LIST_ROUTE) {
+            if (detector.onDestinationChanged(destination.route)) {
                 currentOnReturnedFromDetailToList()
             }
-            previousRoute = route
         }
         navController.addOnDestinationChangedListener(listener)
         onDispose { navController.removeOnDestinationChangedListener(listener) }
