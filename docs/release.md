@@ -71,3 +71,14 @@ cd android && ./gradlew testDebugUnitTest bundleRelease assembleRelease
   - 已知風險（已告知使用者）：0.9.0 實際不含廣告 SDK，屬「多報」；官方要求「準確宣告」但未明文處理預先宣告。廣告 ID 宣告＝是而 0.9.0 manifest 無 AD_ID 權限，Console 可能於上傳時報不一致 → 屆時於 manifest 先宣告 `com.google.android.gms.permission.AD_ID` 並重建（versionCode 3 尚未上傳，可沿用）。
 - Data safety 依 https://developers.google.com/admob/android/privacy/play-data-disclosure （SDK 25.5.0，2026-12-01 讀）：IP 位址→大概位置、App 互動、診斷資訊（當機記錄／診斷）、裝置或其他 ID；皆「蒐集且分享」，用途：廣告或行銷、分析、詐欺防範／安全性與法規遵循；傳輸加密＝是。**SDK 升級時重查。**
 - 歐洲（EEA／英國／瑞士）：UMP 同意訊息發布並驗證前，正式版不開放這些國家。
+
+## 封閉測試招募（2026-12-02 擬稿）
+
+- 規定：≥12 人連續 opt-in ≥14 天；目標 15 人以上留緩衝。測試者須用 Android 手機、提供 Play 商店登入的 Gmail。
+- 流程：蒐集 Gmail → Console「測試 → 封閉測試 → 測試人員」建立電子郵件清單 → 版本發布到封閉測試後取得「加入測試連結」→ 傳給測試者。
+- 招募訊息：
+
+> 嗨～我做了一個 Android 小工具 App「歷史上的今天」，會在手機桌面輪播今天在歷史上發生過的事 📜
+> Google 規定新 App 上架前，要有至少 12 個人**連續 14 天**參與封閉測試，想請你幫個忙 🙏
+> 你只需要：1. 給我你**手機 Play 商店登入的 Gmail**（限 Android 手機）；2. 收到我傳的測試連結後，點「成為測試人員」，再從 Play 商店安裝；3. **安裝後 14 天內不要移除**，有空打開看看、把小工具放到桌面就更好了。
+> 有任何問題或建議都歡迎直接跟我說！謝謝 ❤️

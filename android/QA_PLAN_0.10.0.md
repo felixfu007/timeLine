@@ -1,0 +1,280 @@
+# 0.10.0（versionCode 4，commit ff11afc）裝置測試計畫：AdMob 上線前
+
+- 撰寫：QA 測試員，2026-12-02（只是準備文件，撰寫時沒有啟動模擬器，也沒有執行 adb）
+- 受測範圍：0.10.0 新增的 AdMob（列表／詳情頁 adaptive banner、詳情→列表的插頁、UMP 同意流程、設定頁「隱私」區塊）、明確宣告的 `RECEIVE_BOOT_COMPLETED`，以及 M7 核心流程迴歸
+- 預估時間：約 75–90 分鐘（Phase 0：10 分、A：20 分、B：45 分、C：15 分）。插頁的 60 秒／3 分鐘等待時間，已排進其他檢查項目一起做
+- 依據：`docs/release.md`（0.10.0-4 紀錄、廣告決策）、`android/QA_REPORT_M7.md`（缺陷 #2、#6：背景 App 點 Widget 的路徑）、`ads/*.kt`、`MainActivity.kt`、`AndroidManifest.xml`、`app/build.gradle.kts`
+
+---
+
+## 0. 規則與前置作業（Phase 0，約 10 分）
+
+### 0.1 絕對規則
+
+1. **不要用真實廣告 ID 的建置反覆觀看或點擊廣告。** `.local-builds/0.10.0-4/app-release.aab` 是真實 ID，本計畫**不安裝它**。R8 冒煙測試一律用 `-PallowTestAdIdsInRelease=true` 建出的 release APK（與正式版同樣經過 R8／資源縮減，只差廣告 ID）。如果真的要在裝置上跑真實 ID 的成品，見 C.4（需要先在 AdMob 後台登錄測試裝置，並看到「Test mode」標示）。
+2. 用測試 ID 建出的 APK**絕不上傳**、**不放進** `.local-builds/0.10.0-4/`。測完後，可上傳的成品仍是 `.local-builds/0.10.0-4/app-release.aab`（SHA-256 `67eb8980…4152`）。
+3. debug 與 release 的 applicationId 都是 `io.github.felixfu007.onthisday`，但簽章不同：**切換建置類型前必須先 `uninstall`**，這也會一併清掉主畫面 Widget、Room 快取與 UMP 同意狀態。所以本計畫的順序是：先 debug（Phase A），再 release（Phase B），Widget 只在 Phase B 放一次。
+4. 依 M7 教訓：**`am force-stop` 不是一般使用者路徑**（它會取消 App 的所有 JobScheduler job，而且讓 App 進入 stopped state，開機後收不到 BOOT_COMPLETED）。只有標明「冷啟動」的步驟才用 `force-stop`；背景路徑一律用 Home 鍵，或在 App 已在背景時用 `am kill`。
+5. 能人工點擊的地方（放 Widget、點 Widget、預測返回手勢），**由使用者親手操作**。adb 只負責觀察（`dumpsys`／`logcat`／截圖）。
+
+### 0.2 環境變數（Git Bash）
+
+```bash
+export JAVA_HOME="/c/Program Files/Eclipse Adoptium/jdk-17.0.19.10-hotspot"; export PATH="$JAVA_HOME/bin:$PATH"
+export MSYS_NO_PATHCONV=1            # 否則 Git Bash 會把 /sdcard/... 改寫成 C:/Program Files/Git/sdcard/...
+export SDK="$LOCALAPPDATA/Android/Sdk"
+export ADB="$SDK/platform-tools/adb"  # adb 不在 PATH 上
+export PKG=io.github.felixfu007.onthisday
+export ACT=$PKG/com.timeline.onthisday.MainActivity   # 注意：applicationId ≠ namespace，M7 的 com.timeline.onthisday/.MainActivity 已不適用
+export QA=/c/Users/felixfu007/Documents/timeLine/android/app/build/qa   # 測試用 APK、截圖放這裡（build/ 已被 gitignore）
+mkdir -p $QA
+# 另一個專案也在用模擬器：一律指定序號
+"$ADB" devices; export ANDROID_SERIAL=emulator-5554   # 依 devices 輸出調整
+
+# 觀察用小工具
+acts()  { "$ADB" shell dumpsys activity activities | grep -E "topResumedActivity|Hist #|numActivities" | grep -iE "onthisday|AdActivity|topResumed|numActivities"; }
+ui()    { "$ADB" shell uiautomator dump /sdcard/ui.xml >/dev/null && "$ADB" shell cat /sdcard/ui.xml; }
+shot()  { "$ADB" exec-out screencap -p > "$QA/$1.png"; echo "$QA/$1.png"; }
+crash() { "$ADB" logcat -d -b crash; "$ADB" logcat -d | grep -E "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|AbstractMethodError|IncompatibleClassChangeError|VerifyError|ExceptionInInitializerError|Could not create Worker|Could not instantiate"; }
+adlog() { "$ADB" logcat -d -s Ads:* AdsConsent:* BannerAds:* InterstitialAds:* UserMessagingPlatform:*; }
+jobs()  { "$ADB" shell dumpsys jobscheduler $PKG | grep -E "JOB #|Required constraints|Minimum latency|Run time|Period|SystemJobService"; }
+age()   { "$ADB" shell ps -A -o PID,ETIME,NAME | grep onthisday; }   # 行程存活時間 = 插頁 60 秒寬限的計時基準
+```
+
+### 0.3 模擬器是否能載入廣告（需要有 Google Play 服務）
+
+本機 AVD 現況（讀 `~/.android/avd/*/config.ini`）：`timeline_test` 是 `system-images\android-34\google_apis\x86_64`，`tag.id = google_apis`，`PlayStore.enabled = no`。**Google APIs 映像有 GMS，可以載入廣告**；AOSP／`default` 映像不行。（M7 報告寫的「Google Play Store image」有誤，實際是 Google APIs。）
+
+```bash
+grep -E "tag.id|image.sysdir|PlayStore" ~/.android/avd/timeline_test.avd/config.ini
+"$ADB" shell pm list packages com.google.android.gms            # 必須有 package:com.google.android.gms
+"$ADB" shell dumpsys package com.google.android.gms | grep -m1 versionName
+"$ADB" shell pm list packages | grep -iE "webview|chrome"      # 廣告需要 WebView；隱私權政策連結需要瀏覽器（沒有瀏覽器也不能 crash）
+"$ADB" shell getprop ro.build.version.sdk                       # 34 → 預測返回只能在實機測（C.2）
+```
+
+通過條件：有 `com.google.android.gms`；有 WebView。只要有一項不符，就換一個 `google_apis` 或 `google_apis_playstore` 映像的 AVD。
+
+啟動模擬器（只在確認沒有被占用後才做）：
+```bash
+"$SDK/emulator/emulator" -avd timeline_test -no-snapshot-save &
+"$ADB" wait-for-device; until [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; do sleep 2; done
+"$ADB" shell pm list packages | grep -E "onthisday"   # 舊的 com.timeline.onthisday（v0.8.0）可能還在。它是另一個 App，不要誤把它的 Widget 當成本版
+```
+
+### 0.4 建置兩顆測試 APK
+
+```bash
+cd /c/Users/felixfu007/Documents/timeLine && git status --porcelain && git rev-parse --short HEAD   # 預期：沒有輸出／ff11afc
+cd android
+# A：debug + 模擬 EEA 地區（UMP 表單）
+./gradlew assembleDebug -PumpDebugGeography=EEA
+cp app/build/outputs/apk/debug/app-debug.apk $QA/debug-EEA.apk
+# B：release、R8 開啟、測試廣告 ID（輸出必須出現「WARNING: -PallowTestAdIdsInRelease=true ...」）
+./gradlew assembleRelease -PallowTestAdIdsInRelease=true
+cp app/build/outputs/apk/release/app-release.apk $QA/release-R8-TESTIDS-NOT-FOR-UPLOAD.apk
+cp app/build/outputs/mapping/release/mapping.txt $QA/mapping-testids.txt   # retrace 用這份，不是 .local-builds 那份
+# 靜態確認：B 確實是測試 ID、版號、權限
+"$SDK/cmdline-tools/latest/bin/apkanalyzer.bat" manifest print $QA/release-R8-TESTIDS-NOT-FOR-UPLOAD.apk | grep -A1 "ads.APPLICATION_ID"   # 預期 ca-app-pub-3940256099942544~3347511713
+"$SDK/cmdline-tools/latest/bin/apkanalyzer.bat" manifest version-code $QA/release-R8-TESTIDS-NOT-FOR-UPLOAD.apk                    # 4
+"$SDK/cmdline-tools/latest/bin/apkanalyzer.bat" manifest permissions $QA/release-R8-TESTIDS-NOT-FOR-UPLOAD.apk                     # 必須含 RECEIVE_BOOT_COMPLETED、AD_ID、ACCESS_ADSERVICES_*
+"$SDK/build-tools/36.0.0/apksigner.bat" verify $QA/release-R8-TESTIDS-NOT-FOR-UPLOAD.apk && echo SIGNED
+```
+注意：B 會覆寫 `app/build/outputs/{apk,mapping}/release/`。可上傳的成品與 mapping 已封存在 `.local-builds/0.10.0-4/`，不受影響。
+
+---
+
+## 裝置分配一覽
+
+| # | 項目 | 模擬器 | 使用者實機 | 理由 |
+|---|---|---|---|---|
+| 1 | Release 冷啟動（R8） | ✔ 主要 | 選做 | |
+| 2 | UMP／EEA 同意流程 | ✔ 主要（模擬器自動視為測試裝置） | 選做（需要 hashed id） | |
+| 3 | 回訪使用者離線啟動 | ✔ | | |
+| 4 | Banner 版位、insets、收合、旋轉 | ✔（三鍵與手勢導覽都測） | ✔ 目測一次 | OEM 導覽列、瀏海 |
+| 5 | 插頁時機（←、系統返回、Widget、背景） | ✔ 大部分 | **✔ 必做：C.2 預測返回、C.3 背景路徑（5.7、5.9、5.10）** | API 34 模擬器測不了預測返回（C.2）；使用者過去都在背景路徑抓到 bug |
+| 6 | 廣告顯示中切換語言 | ✔ | | |
+| 7 | 放好 Widget 後重開機 | ✔ 主要 | 選做 | |
+| 8 | WorkManager 與廣告 SDK 共存 | ✔ | | |
+| 9 | M7 核心迴歸 | ✔（放 Widget 需人工拖曳） | ✔ 目測 Widget | adb 無法拖放 Widget（M7 九-2） |
+
+---
+
+## Phase A：debug + EEA 模擬地區（約 20 分）
+
+```bash
+"$ADB" uninstall $PKG; "$ADB" install $QA/debug-EEA.apk
+```
+
+### 2. UMP 同意流程
+
+| 步驟 | 指令／操作 | 通過條件 |
+|---|---|---|
+| 2.1 首次啟動 | `"$ADB" logcat -c; "$ADB" shell am start -W -n $ACT` → 等 5 秒 → `shot ump-form` | 列表頁上方出現 UMP 同意表單（Consent／Do not consent／Manage options）。`adlog` 有 `AdsConsent` 或 `UserMessagingPlatform`，但**沒有** `BannerAds`／`InterstitialAds`／`Ads` 的載入行 |
+| 2.2 同意前沒有任何廣告請求 | 表單還在時執行：`"$ADB" shell dumpsys activity top \| grep -cE "AdView\|AdActivity"`；`adlog \| grep -iE "load\|request"` | 計數 = 0；沒有載入或請求紀錄（banner 只在 `canRequestAds && isReady` 時才會 compose；插頁 `preload()` 也同樣受這兩個條件限制） |
+| 2.2b 表單沒出現時 | `adlog \| grep -i "addTestDeviceHashedId"` | 如果有 hashed id，就用 `./gradlew assembleDebug -PumpDebugGeography=EEA -PumpTestDeviceHashedId=<id>` 重建後重測。如果 log 是 publisher misconfiguration（測試 App ID 沒有設定訊息），就記為**環境限制**，而不是缺陷 |
+| 2.3 按 Consent | 手動點「Consent」→ 等 5 秒 → `shot after-consent`；`"$ADB" shell dumpsys activity top \| grep -c AdView` | 列表底部出現 Test Ad banner；AdView 計數 ≥ 1；`crash` 沒有輸出 |
+| 2.4 隱私選項入口 | 進入設定 → `ui \| grep -oE 'text="(隱私\|隱私選項\|隱私權政策\|查看或變更廣告相關的同意設定)"'` | 4 個字串都出現 |
+| 2.5 隱私選項表單 | 點「隱私選項」→ `shot privacy-form` → 在表單內改選「Do not consent」或撤回 → 關閉 | 出現 UMP 表單；關閉後回到設定頁，沒有 crash。撤回後回到列表，banner 可能變成非個人化或不再出現，兩種都算 Pass，記錄實際行為 |
+| 2.6 隱私權政策連結 | 點「隱私權政策」→ `acts` | 開啟瀏覽器，網址是 `https://felixfu007.github.io/timeLine/privacy.html`；沒有瀏覽器時什麼都不發生，但**不 crash** |
+| 2.7 拒絕路徑 | `"$ADB" shell pm clear $PKG` → 重新啟動 → 點「Do not consent」 | 沒有 crash；`canRequestAds` 依 UMP 判定（「拒絕」通常仍是 OBTAINED，可能出現有限廣告）。記錄實際行為 |
+| 2.8 表單顯示中按返回 | `pm clear` → 啟動 → 表單出現時 `"$ADB" shell input keyevent 4` | 不 crash。表單沒有被關掉，或 App 退出，兩種都可接受；重新啟動後表單會再出現 |
+
+不使用模擬地區時「沒有隱私選項入口」，這一項在 Phase B 的 B.2 檢查（release 建置強制不帶模擬地區，台灣 IP 的狀態是 NOT_REQUIRED）。
+
+### 3. 回訪使用者離線啟動（接續 2.3 已同意的狀態；如果做過 2.7，就重新點一次 Consent）
+
+```bash
+"$ADB" shell am start -n $ACT; sleep 8          # 先連網讓今天的資料進快取
+"$ADB" shell input keyevent 3; "$ADB" shell am force-stop $PKG   # 冷啟動測試（此處允許 force-stop）
+"$ADB" shell cmd connectivity airplane-mode enable
+"$ADB" logcat -c; "$ADB" shell am start -W -n $ACT; sleep 8; shot offline-cold
+adlog | grep -E "Consent info update failed|Banner failed"; crash
+"$ADB" shell dumpsys activity top | grep -A2 AdView      # 檢查 AdView 的 bounds 高度
+```
+通過條件：列表顯示快取資料，沒有白畫面；`AdsConsent` 有 `Consent info update failed`（離線預期），App 仍依已存的同意狀態運作；banner 的高度是 0，**底部沒有空白**；`crash` 沒有輸出；詳情→返回列表**不出現插頁**（未載入就直接 return）。
+接著執行 `"$ADB" shell cmd connectivity airplane-mode disable`，等 10 秒，然後從列表點進任一詳情：詳情頁 banner 會重新載入並出現。**觀察項 H3**：列表頁上那個已失敗的 AdView 不會自己重試，要離開再回到列表（重新 compose）才會出現。只記錄，不算缺陷。
+
+---
+
+## Phase B：release R8 + 測試 ID（約 45 分）
+
+```bash
+"$ADB" uninstall $PKG; "$ADB" install $QA/release-R8-TESTIDS-NOT-FOR-UPLOAD.apk
+"$ADB" shell dumpsys package $PKG | grep -E "versionCode|versionName|flags=" | head -3        # versionCode=4、0.10.0、flags 不含 DEBUGGABLE
+"$ADB" shell dumpsys package $PKG | grep -E "RECEIVE_BOOT_COMPLETED|AD_ID|ADSERVICES"          # granted=true
+```
+
+### 1. Release 冷啟動（R8）
+
+| 步驟 | 指令 | 通過條件 |
+|---|---|---|
+| 1.1 | `"$ADB" logcat -c; "$ADB" shell am start -W -n $ACT` | `Status: ok`，記錄 `TotalTime`（參考值，0.9.0 沒有基準）|
+| 1.2 | 等 10 秒 → `shot r8-list`；`crash`；`adlog` | 列表有資料，底部有 Test Ad banner；**`crash` 完全沒有輸出**（特別是 Ads／UMP／Hilt／Moshi 類別的 ClassNotFound／NoSuchMethod）|
+| 1.3 | 點一筆 → 詳情（有 banner）→ ← → 設定（沒有 banner）→ 返回 | 每頁都正常；`crash` 沒有輸出 |
+| 1.4（如果有 crash）| `"$ADB" logcat -d -b crash > $QA/crash.txt; "$SDK/cmdline-tools/latest/bin/retrace.bat" $QA/mapping-testids.txt $QA/crash.txt` | 用解混淆後的堆疊開立缺陷，嚴重度 Blocker |
+
+### B.2 不使用模擬地區：沒有隱私選項入口
+設定頁 → `ui | grep -oE 'text="隱私[^"]*"'` → 預期**只有**「隱私」與「隱私權政策」，**沒有**「隱私選項」。點「隱私權政策」的行為與 2.6 相同。
+
+### 4. Banner 版位、insets、收合、旋轉（在等待插頁計時的空檔做，見 5.2）
+
+| 步驟 | 指令／操作 | 通過條件 |
+|---|---|---|
+| 4.1 位置 | 列表頁 `shot banner-list`；`"$ADB" shell dumpsys activity top \| grep -E "AdView\|AndroidViewHolder"` | banner 緊貼在導覽列**上方**，沒有被手勢條或三鍵列蓋住，也沒有蓋住它們 |
+| 4.2 內容不被遮 | 捲到底：`for i in 1 2 3 4 5; do "$ADB" shell input swipe 540 1800 540 400 200; done; shot list-bottom` | 最後一筆完整可見，沒有被 banner 蓋住 |
+| 4.3 詳情頁 | 進入詳情，捲到最底，`shot detail-bottom` | 「資料來源：Wikipedia（CC BY-SA）」與延伸閱讀連結完整可見、可以點擊 |
+| 4.4 設定頁沒有 banner | 設定頁 `"$ADB" shell dumpsys activity top \| grep -c AdView` | 0 |
+| 4.5 三鍵導覽 | `"$ADB" shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton` → 重做 4.1、4.2 → 改回 `...navbar.gestural` | 兩種導覽模式都通過 4.1、4.2 |
+| 4.6 旋轉 | `"$ADB" shell settings put system accelerometer_rotation 0; "$ADB" shell settings put system user_rotation 1; sleep 5; shot land; "$ADB" shell settings put system user_rotation 0` | 橫向時 banner 依新寬度重新載入，左右不被瀏海或導覽列切掉；轉回直向也正常；沒有持續閃爍（AdView 不會不斷重建，`adlog` 沒有重複刷出的訊息）；`crash` 沒有輸出 |
+| 4.7 中途斷網 | 列表有 banner 時 `airplane-mode enable`，等 70 秒（banner 自動刷新週期） | banner 保留或收合到高度 0 都算 Pass；**不可**留下空白或錯誤 UI；沒有 crash。測完 `airplane-mode disable` |
+
+### 5. 插頁時機（核心；全程用 `acts` 判斷：出現 `com.google.android.gms.ads.AdActivity` 就表示插頁有顯示）
+
+插頁規則：只在「詳情→列表」的返回時觸發；行程啟動 60 秒內不顯示；每 3 分鐘最多 1 次；返回會離開 App 時不顯示；Activity 不是 RESUMED 時不顯示。
+
+| 步驟 | 操作 | 通過條件 |
+|---|---|---|
+| 5.1 寬限期（←）| `"$ADB" shell am force-stop $PKG; "$ADB" shell am start -n $ACT`；`age` 記下 T0；在 T<50 秒內：點一筆 → 點畫面上的 ← → `acts` | 沒有 AdActivity |
+| 5.1b 寬限期（系統返回）| 同樣在 T<60 秒內：詳情 → `"$ADB" shell input keyevent 4` → `acts` | 沒有 AdActivity |
+| 5.2 第一次顯示 | 用 `age` 確認 ETIME > 1:05 → 詳情 → ← → 2 秒內 `acts; shot interstitial` | **出現 AdActivity（Test Ad 插頁）**，畫面上它蓋住的是列表。手動點 X 關閉，記下 T1。如果沒出現，查 `adlog \| grep Interstitial`（failed to load 的 code 2 表示網路問題，可能是公司 proxy，屬環境問題）|
+| 5.3 頻率上限 | T1 之後立刻做詳情→系統返回；T1+2 分時再做一次（中間可以做第 4 節）| 兩次都沒有 AdActivity。中間做 4.6 的旋轉後仍然受上限限制（policy 是 singleton，Activity 重建不會重置）|
+| 5.4 3 分鐘後 | T1+3:05 → 詳情 → 系統返回 | 出現 AdActivity → 關閉，記下 T2 |
+| 5.5 返回離開 App | 在列表頁 `"$ADB" shell input keyevent 4; sleep 2; acts` | 回到桌面；**沒有** AdActivity；`Hist #` 裡沒有 onthisday |
+| 5.6 Widget 冷啟動路徑 | （需要 Widget，見 9.1）`am force-stop` → **手動點 Widget** → 詳情（`acts`：一個 MainActivity）→ 在 60 秒內按 ← → 列表 → 再按一次返回 | 第一次返回到列表，沒有 AdActivity（寬限期內）；第二次返回離開 App，沒有 AdActivity |
+| 5.7 背景時從 Widget 進入詳情 A→B | 讓行程存活超過 60 秒，並在 T2+3 分之後：App 停在**詳情 A** → Home → **手動點 Widget**（不同事件）→ `acts` | 切到詳情 B 的過程中**不出現**插頁（`navigate(B){popUpTo(List)}` 不應被 listener 當成「詳情→列表」）；只有一個 MainActivity（M7 #6 的迴歸）。之後按 ← → 列表 → 依上限規則可能出現插頁，這是規格允許的 |
+| 5.8 返回與 Home 搶時間 | 詳情頁執行 `"$ADB" shell "input keyevent 4; input keyevent 3"`；等 3 秒 `acts` | topResumed 是桌面；**插頁不可在 App 外（桌面上）跳出**，也不可把 App 拉回前景 |
+| 5.9 **插頁顯示中按 Home，再點 Widget（推測缺陷 H1）** | 讓插頁出現（等上限解除）→ 不關閉，直接按 Home → **手動點 Widget** → `"$ADB" shell dumpsys activity activities \| grep -E "Hist #\|numActivities"` | 預期：同一個 Task 裡**只有一個** MainActivity，畫面是 Widget 的事件詳情，返回兩次就離開 App，中途不會再跳出殘留的插頁。**疑慮**：AdActivity 在 Task 頂端時 `singleTop` 不生效（MainActivity.kt 記載的已知缺口），可能疊出第二個 MainActivity，變成 `[Main, AdActivity, Main]`，返回時跑出舊插頁。若重現，依缺陷範本以 Major 開單。對照組：同樣情境改點桌面圖示，預期回到仍在顯示的插頁 |
+| 5.10 行程被系統回收 | 詳情頁 → Home → `"$ADB" shell am kill $PKG` → `age`（應為空）→ 從最近使用列表切回（還原到詳情）→ 60 秒內按返回 | 還原到詳情頁；返回到列表，沒有插頁（新行程的寬限期）；沒有 crash |
+| 5.11 **行程由背景工作啟動（觀察項 H2）** | App 在背景時執行 `am kill` → `jobs` 找出輪播 job id → `"$ADB" shell cmd jobscheduler run -f $PKG <rotationJobId>` → `age` 確認行程已被 Worker 拉起 → 等 70 秒 → 點桌面圖示 → 詳情 → 立刻返回 | 預期**很可能**一進 App 就顯示插頁：60 秒是從「行程啟動」算，不是從「使用者開啟 App」算。Widget 每 15 分鐘就會拉起行程，實務上寬限期常常已經用完。程式行為符合字面規格，但很可能違背「每次開 App 前一分鐘無廣告」的本意，需要**使用者決定**是否改從 Activity 首次 onCreate／onStart 起算 |
+
+**預測返回手勢只能在實機上測（見 C.2）。** API 34 模擬器在 manifest 沒有 `android:enableOnBackInvokedCallback` 的情況下不會啟用；Android 16 搭配 targetSdk 36 時預設啟用。
+
+### 6. 廣告顯示中切換語言
+
+| 步驟 | 操作 | 通過條件 |
+|---|---|---|
+| 6.1 | 列表有 banner → 設定 → English → 返回 → `shot en-list` | UI 與事件內容都是英文；banner 重新出現（Activity 重建後 AdView 重建），底部沒有空白；**不出現插頁**（設定→列表不是觸發條件）|
+| 6.2 | 英文 → 中文 → 英文 → 中文，連續切 4 次，再執行 `"$ADB" shell dumpsys meminfo $PKG \| grep -E "Activities\|WebViews\|AppContexts"` | `crash` 沒有輸出；Activities 數量不會隨切換次數線性增加（≤ 2 算可接受，記錄數值），以排除 AdView 讓 Activity 洩漏 |
+| 6.3 | 英文模式下：詳情 → 返回（上限允許時）| 插頁正常顯示並能關閉（重建後的 `this` 仍是有效的 Activity），沒有 crash |
+| 6.4 | Widget 的語言 | 切換語言後，下一次輪播（或 9.2 的強制執行）時 Widget 顯示對應語言 |
+
+### 8. WorkManager 與廣告 SDK 共存
+
+```bash
+jobs                                   # 應有 2 個本 App 的 job：輪播（沒有 CONNECTIVITY，週期 = 設定的間隔）、每日抓取（CONNECTIVITY，Minimum latency ≈ 到下一個本地 00:05）
+"$ADB" shell input keyevent 3; sleep 2; "$ADB" shell am kill $PKG       # 讓行程處於「只有 Worker」的狀態（不要用 force-stop，它會取消 job）
+"$ADB" logcat -c
+"$ADB" shell cmd jobscheduler run -f $PKG <rotationJobId>; sleep 10
+"$ADB" shell cmd jobscheduler run -f $PKG <dailyFetchJobId>; sleep 15
+"$ADB" logcat -d | grep -E "WM-WorkerWrapper|WM-WorkerFactory|WM-" | grep -iE "result|SUCCESS|FAILURE|RETRY|Could not"
+adlog; crash
+"$ADB" shell am broadcast -a androidx.work.diagnostics.REQUEST_DIAGNOSTICS -p $PKG; sleep 3; "$ADB" logcat -d -s WM-DiagnosticsWrkr:*
+```
+通過條件：兩個 Worker 都是 `Worker result SUCCESS`（每日抓取在有網路時）；**沒有** `Could not create Worker`（HiltWorkerFactory 經 R8 後仍可用）；Worker 單獨拉起的行程**沒有任何 `Ads` 載入紀錄**（MobileAds 只在 MainActivity 初始化）；Widget 內容換到下一筆（`shot` 前後比對）。執行後 `jobs` 仍然列出兩個 job（週期性工作重新排程）。
+
+### 7. 放好 Widget 後重開機（必須在 9.1 放好 Widget 之後做；**重開機前不要 force-stop**）
+
+```bash
+"$ADB" shell am start -n $ACT; sleep 5; "$ADB" shell input keyevent 3     # 正常使用後退到背景
+jobs > $QA/jobs-before-reboot.txt; cat $QA/jobs-before-reboot.txt
+"$ADB" shell dumpsys package $PKG | grep -iE "RescheduleReceiver|enabledComponents" -A3
+"$ADB" reboot; "$ADB" wait-for-device; until [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; do sleep 2; done; sleep 60
+# 重開機後「完全不要開啟 App」
+age                                     # 可能已被 BOOT_COMPLETED 拉起（RescheduleReceiver）
+jobs > $QA/jobs-after-reboot.txt; cat $QA/jobs-after-reboot.txt
+"$ADB" logcat -d | grep -E "RescheduleReceiver|ForceStopRunnable|Rescheduling|WM-" | head -20
+```
+通過條件：重開機後**沒開 App 的情況下**，`jobs` 就已列出輪播與每日抓取兩個 job（WorkManager 的 job 是 `setPersisted(false)`，只能靠 RECEIVE_BOOT_COMPLETED → RescheduleReceiver 重排）；每日抓取有 CONNECTIVITY，Minimum latency 對應到下一個 00:05。接著 `cmd jobscheduler run -f` 強制執行輪播 job，Widget 會換一筆（`shot` 比對）。
+不通過時：如果 job 列表是空的，再開一次 App，確認 job 有出現（App 啟動時的 `KEEP` 重排），然後以 **Major** 開單（「重開機後到下次開 App 前 Widget 停止輪播」），附上 `dumpsys package` 的 permission／receiver 區段。
+
+### 9. M7 核心流程迴歸
+
+| 步驟 | 操作 | 通過條件 |
+|---|---|---|
+| 9.1 放 Widget（**人工**）| 長按桌面 → 小工具 → On This Day，拖出 4×1，再拉大成 4×2；`"$ADB" shell dumpsys appwidget \| grep -E "provider=\|id="` | 有 `io.github.felixfu007.onthisday/com.timeline.onthisday.widget.HistoryWidgetReceiver` 的實例；4×1 與 4×2 都不裁切；格式為【年份】事件；**Widget 上沒有任何廣告** |
+| 9.2 輪播 | `jobs` 取得輪播 job id → `cmd jobscheduler run -f $PKG <id>` → 前後 `shot` | 內容換成下一筆；連續做 3 次都不重複前一筆 |
+| 9.3 點 Widget → 詳情 | 手動點 → `shot`、`acts` | 詳情頁與 Widget 顯示的事件一致；一個 MainActivity；← 回列表 |
+| 9.4 排序 | 列表右上排序 → 年代：舊到新／新到舊 | 列表順序隨選項反轉；切換時 banner 不消失、不重新閃爍 |
+| 9.5 顏色 | 設定 → 背景色、文字色、框線色各換一個（例如深藍＋白色＋柔金）→ Home | Widget 套用新顏色（必要時強制執行一次輪播 job）；文字可讀 |
+| 9.6 輪播間隔 | 設定 → 30 分鐘 → `jobs` | 輪播 job 週期改為 30 分（UPDATE 策略）|
+| 9.7 繁體／英文內容 | 中文模式看內容 | 事件內容是繁體字（M7 #3 的迴歸）|
+| 9.8 收尾 | `crash`；`"$ADB" shell cmd connectivity airplane-mode disable`；`"$ADB" shell settings put system accelerometer_rotation 1`；導覽改回手勢 | 沒有 crash；環境已還原 |
+
+---
+
+## Phase C：使用者實機（約 15 分）
+
+先確認系統版本：`"$ADB" -s <phone> shell getprop ro.build.version.release`。手機上如果有 v0.8.0（`com.timeline.onthisday`），它是另一個 App，可以並存，不用移除。
+
+1. **C.1 安裝**：`"$ADB" -s <phone> install $QA/release-R8-TESTIDS-NOT-FOR-UPLOAD.apk`（測試 ID，安全）→ 冷啟動，Test Ad banner 正常、`crash` 沒有輸出 → 放好 Widget（OEM 桌面）。
+2. **C.2 預測返回（Android 15 以上，最好是 16）**：開發人員選項開啟「預測返回動畫」（或 `adb shell settings put global enable_back_animation 1`）。
+   - 詳情頁從左緣滑動，**拖到一半後放回去取消**：不導航、不出現插頁。
+   - 完整滑完一次返回：回到列表；上限允許時出現插頁（行為與 ←、系統返回一致）。
+   - 在列表頁做返回手勢：預覽回桌面、離開 App，沒有插頁。
+3. **C.3 背景路徑（使用者最常抓到 bug 的地方）**：在手機上重做 5.7、5.9（插頁顯示中按 Home 再點 Widget）、5.10（切到別的 App 玩一陣子再從最近使用切回），以及「App 在背景、停在設定頁時點 Widget」。每次都用 `adb shell dumpsys activity activities | grep -E "Hist #|numActivities"` 確認只有一個 MainActivity，並且返回兩次就離開 App。
+4. **C.4（選做）真實 ID 成品**：只有在 AdMob 後台 → 設定 → 測試裝置**已登錄這支手機**時才做。用 bundletool 從 `.local-builds/0.10.0-4/app-release.aab` 產生 APK 並安裝（本機目前**沒有 bundletool**，要另外下載）。打開後 banner **必須帶有「Test mode」標示**；沒有標示就立刻關閉 App 並解除安裝，**不要點**。只看一眼「真實 App ID 能啟動、不 crash」即可。
+5. **C.5 debug + EEA（選做）**：`./gradlew assembleDebug -PumpDebugGeography=EEA`，先裝一次並從 logcat 取得 `addTestDeviceHashedId("…")`，再帶 `-PumpTestDeviceHashedId=<id>` 重建，重做 2.1–2.5。實機與 release 建置的簽章不同，要先 uninstall。
+
+---
+
+## 缺陷回報範本
+
+```
+#N（Blocker/Major/Minor/Low）— 標題
+- 建置：release-R8-TESTIDS / debug-EEA，commit ff11afc；裝置：emulator-5554 API 34 google_apis / 實機型號 Android X
+- 前置狀態：（行程存活時間 age、上次插頁時間、語言、導覽模式）
+- 重現步驟：1… 2… 3…
+- 預期結果：（引用本計畫的步驟編號與通過條件）
+- 實際結果：（附 dumpsys activity activities 的 Hist 段落、截圖路徑、logcat；若 crash，附 retrace 結果）
+- 重現率：x/y
+```
+嚴重度原則：release 冷啟動 crash、同意前就有廣告請求、插頁出現在 App 外＝Blocker（違反 Play／AdMob 政策）。返回堆疊錯亂、重開機後 Widget 停止更新、banner 遮住內容＝Major。版面瑕疵＝Minor。
+
+## 程式碼審查時預先標記的風險（測試時優先確認）
+
+- **H1（5.9／C.3）**：插頁的 `AdActivity` 位於同一個 Task 頂端時，`singleTop` 不生效，從 Widget 點入可能疊出第二個 MainActivity。這是 M7 #6 的已知缺口，加入插頁後變得容易觸發。
+- **H2（5.11）**：60 秒寬限期從行程啟動起算，而 Widget／WorkManager 經常在背景拉起行程，所以使用者開 App 時寬限期往往已經過了。需要使用者決定規格。
+- **H3（3）**：banner 首次載入失敗（離線）後，恢復網路也不會自動重試，要重新 compose 才會出現。屬觀察項。
+- **H4（5.7）**：Widget 在詳情 A 時點入詳情 B，不應誤觸發插頁。
+- 首次安裝就離線時：`canRequestAds` 為 false，整個 session 都沒有廣告，直到下次 Activity 建立。這是預期行為（安全的失敗模式），不算缺陷。
