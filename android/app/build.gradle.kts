@@ -132,7 +132,7 @@ android {
         // Play requires new apps/updates to target API 36+ (answer/11926878, read 2026-12-01).
         targetSdk = 36
         versionCode = 5
-        versionName = "0.10.1"
+        versionName = "0.10.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
