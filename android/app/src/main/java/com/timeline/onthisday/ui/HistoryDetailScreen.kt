@@ -107,17 +107,22 @@ private fun HistoryDetailContent(event: HistoryEventUiModel, modifier: Modifier 
         // 事件全文、來源標註）在 English 模式下套用 EB Garamond（見 EnglishTypography.kt），繁體中文模式
         // 維持系統預設字體不變。
         val bodyFontFamily = englishBodyFontFamilyOrNull()
-        Text(
-            text = buildYearHighlightedText(
-                fullText = stringResource(R.string.detail_year_label, event.year),
-                year = event.year,
-                yearStyle = SpanStyle(fontFamily = CinzelFontFamily, fontWeight = FontWeight.Bold)
-            ),
-            style = MaterialTheme.typography.labelLarge,
-            fontFamily = bodyFontFamily,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Spacer(modifier = Modifier.height(8.dp))
+        // 2026-12-02：年份列改走 formatYearLabel（YearFormatting.kt）——西元前顯示「西元前 44 年」／「44 BC」
+        // 而非「西元 -44 年」；年份不詳（0）時整列（連同下方間距）省略，而不是顯示「西元 0 年」。
+        val yearLabel = formatYearLabel(event.year, YearLabelStyle.LONG, yearLabelFormats())
+        if (yearLabel != null) {
+            Text(
+                text = buildYearHighlightedText(
+                    fullText = yearLabel,
+                    year = event.year,
+                    yearStyle = SpanStyle(fontFamily = CinzelFontFamily, fontWeight = FontWeight.Bold)
+                ),
+                style = MaterialTheme.typography.labelLarge,
+                fontFamily = bodyFontFamily,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
         Text(
             text = event.displayText,
             style = MaterialTheme.typography.bodyLarge,

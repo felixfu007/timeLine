@@ -247,7 +247,9 @@ private fun HistoryEventRow(
     // 年份數字套用 Cinzel 復古襯線字體（見 YearTypography.kt，不分語言皆套用）；其餘文字在 English 模式
     // 下套用 EB Garamond 內文字體（見 EnglishTypography.kt），繁體中文模式維持系統預設字體不變。年份的
     // SpanStyle 明確指定 Cinzel，會覆蓋掉這裡透過 Text 的 fontFamily 參數設定的「基底」字體，兩者互不衝突。
-    val fullText = stringResource(R.string.event_item_format, event.year, event.displayText)
+    // 2026-12-02：年份標籤統一走 formatEventLine（YearFormatting.kt）——西元前顯示「【前44】」／「【44 BC】」
+    // 而非「【-44】」，年份不詳（0）的事件只顯示內文、不出現「【0】」。
+    val fullText = formatEventLine(event.year, event.displayText, yearLabelFormats())
     Text(
         text = buildYearHighlightedText(
             fullText = fullText,

@@ -54,3 +54,20 @@ data class HistoryEventEntity(
     val sourceUpdatedAt: Long,
     val cachedAt: Long
 )
+
+/**
+ * Sentinel stored in [HistoryEventEntity.year] for "the feed gave no year for this event"
+ * (EventMapper's `year ?: UNKNOWN_YEAR`; 2026-12-02 API study, docs/feature-backlog.md
+ * 〈出乎意料的發現〉第 3 點).
+ *
+ * Why 0 rather than making the column nullable: the Wikimedia On This Day feed numbers years
+ * without a year zero — AD years are positive, BC years negative (`-44` = 44 BC), and 1 BC (`-1`)
+ * is followed directly by AD 1 — so 0 can never collide with a real year. Keeping the existing
+ * `year INTEGER NOT NULL` column means no Room schema change, no version bump and no migration, so
+ * users updating from 0.10.x keep their offline cache (Room's identity hash is unchanged). The
+ * cost is that every consumer must treat 0 specially — centralized in ui/YearFormatting.kt
+ * (`isKnownYear`, display) and ui/HistoryEventSorting.kt (unknown-year events sort last).
+ * Room's own `ORDER BY year ASC` (HistoryEventDao) still places them between BC and AD, which
+ * only affects the widget's rotation order, not anything the user reads as chronological.
+ */
+const val UNKNOWN_YEAR: Int = 0

@@ -16,6 +16,10 @@ import com.timeline.onthisday.data.local.entity.HistoryEventEntity
  */
 data class HistoryEventUiModel(
     val id: Long,
+    /**
+     * The feed's signed year: negative = BC (`-44` = 44 BC), [UNKNOWN_YEAR] (0) = no year. Never
+     * print this raw — go through YearFormatting.kt ([formatYearLabel]/[formatEventLine]).
+     */
     val year: Int,
     val displayText: String,
     val sourceTitle: String?,

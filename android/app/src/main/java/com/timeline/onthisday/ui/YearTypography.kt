@@ -33,13 +33,19 @@ val CinzelFontFamily: FontFamily = FontFamily(
  * 本身依語言（zh/en）不同，且刻意不重複維護一份「中括號/年份/內文」拆分邏輯——只要目前或未來的字串資源
  * 仍然把年份數字以一般十進位整數（不含千分位逗號）方式塞進格式化字串，這裡就能正確定位、不受语系差異影響。
  * 若找不到（理論上不會發生，除非未來格式改成千分位或全形數字），則整段退回預設字體，不崩潰、不誤植樣式。
+ *
+ * 2026-12-02（西元前顯示修正）：[fullText] 現在由 YearFormatting.kt 的 [formatYearLabel]／[formatEventLine]
+ * 產生，西元前年份是以「絕對值」填入（「【前44】」「44 BC」「西元前 44 年」），不再含負號，所以這裡改用
+ * [yearDigitsOrNull]（`abs(year)`）去找數字，而不是 `year.toString()`（"-44" 在新格式中找不到，會導致
+ * 西元前年份失去 Cinzel 樣式）。年份不詳（[UNKNOWN_YEAR]）時沒有數字可標示，整段維持預設字體——呼叫端本來
+ * 就不會為年份不詳的事件產生年份文字，這只是防呆。
  */
 fun buildYearHighlightedText(
     fullText: String,
     year: Int,
     yearStyle: SpanStyle
 ): AnnotatedString {
-    val yearDigits = year.toString()
+    val yearDigits = yearDigitsOrNull(year) ?: return AnnotatedString(fullText)
     val startIndex = fullText.indexOf(yearDigits)
     return buildAnnotatedString {
         if (startIndex < 0) {

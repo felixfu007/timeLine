@@ -41,7 +41,12 @@ import com.timeline.onthisday.data.settings.WidgetBorderColor
 import com.timeline.onthisday.data.settings.WidgetTextColor
 import com.timeline.onthisday.di.HistoryWidgetEntryPoint
 import com.timeline.onthisday.ui.HistoryEventUiModel
+import com.timeline.onthisday.ui.YearLabelFormats
+import com.timeline.onthisday.ui.YearLabelStyle
+import com.timeline.onthisday.ui.formatEventLine
+import com.timeline.onthisday.ui.formatYearLabel
 import com.timeline.onthisday.ui.toUiModels
+import com.timeline.onthisday.ui.yearLabelFormats
 import dagger.hilt.android.EntryPointAccessors
 import java.time.LocalDate
 
@@ -101,12 +106,17 @@ class HistoryWidget : GlanceAppWidget() {
             events[WidgetRotationState.currentIndexOrFallback(storedIndex, events.size)]
         }
 
-        val preparingDataText = appContext.withAppLocale(language).getString(R.string.widget_preparing_data)
+        val localizedContext = appContext.withAppLocale(language)
+        val preparingDataText = localizedContext.getString(R.string.widget_preparing_data)
+        // 2026-12-02: year templates resolved against the same language-overridden Context, so a
+        // BC year reads 「前44」 in zh and "44 BC" in en regardless of the device locale.
+        val yearFormats = localizedContext.yearLabelFormats()
 
         provideContent {
             GlanceTheme {
                 HistoryWidgetContent(
                     event = currentEvent,
+                    yearFormats = yearFormats,
                     emptyStateText = preparingDataText,
                     backgroundColor = settings.widgetBackgroundColor,
                     textColor = settings.widgetTextColor,
@@ -179,6 +189,7 @@ private val INNER_CORNER_RADIUS = OUTER_CORNER_RADIUS - BORDER_WIDTH
 @Composable
 private fun HistoryWidgetContent(
     event: HistoryEventUiModel?,
+    yearFormats: YearLabelFormats,
     emptyStateText: String,
     backgroundColor: WidgetBackgroundColor,
     textColor: WidgetTextColor,
@@ -268,14 +279,19 @@ private fun HistoryWidgetContent(
                         // Explicit (slightly smaller than Glance's ~16sp default) font sizes to flatten
                         // this two-line layout's overall height, per the same 2026-07-29 request as the
                         // padding change above — still comfortably readable, just less loose than default.
-                        Text(
-                            text = event.year.toString(),
-                            style = TextStyle(
-                                color = textColorProvider,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
+                        // 2026-12-02: 「前44」／"44 BC" instead of "-44"; the year line is dropped
+                        // entirely for unknown-year (0) events rather than showing "0".
+                        val yearLabel = formatYearLabel(event.year, YearLabelStyle.SHORT, yearFormats)
+                        if (yearLabel != null) {
+                            Text(
+                                text = yearLabel,
+                                style = TextStyle(
+                                    color = textColorProvider,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
                             )
-                        )
+                        }
                         Text(
                             text = event.displayText,
                             maxLines = 2,
@@ -285,8 +301,10 @@ private fun HistoryWidgetContent(
 
                     else -> Text(
                         // F-01 #1/#3: 「【西元年份】事件標題」, single line, truncated by Glance's default
-                        // ellipsis-on-overflow text handling in the narrow 4x1 layout.
-                        text = "【${event.year}】${event.displayText}",
+                        // ellipsis-on-overflow text handling in the narrow 4x1 layout. 2026-12-02:
+                        // built by the shared formatEventLine (was "【${event.year}】…", which printed
+                        // "【-44】" for BC and "【0】" for events with no year).
+                        text = formatEventLine(event.year, event.displayText, yearFormats),
                         maxLines = 1,
                         style = TextStyle(color = textColorProvider)
                     )

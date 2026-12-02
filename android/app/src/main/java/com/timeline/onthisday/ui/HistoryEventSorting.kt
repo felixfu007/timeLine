@@ -13,9 +13,19 @@ import com.timeline.onthisday.data.settings.SortOrder
  * mis-order negative numbers (e.g. "-30" sorting before "-587" alphabetically). `sortedBy`/
  * `sortedByDescending` are stable sorts, so multiple events sharing the same [year] keep their
  * original relative order instead of being shuffled.
+ *
+ * 2026-12-02: events with no year are stored as the [UNKNOWN_YEAR] sentinel (0 — see
+ * YearFormatting.kt), which a plain signed sort would wedge between the last BC and first AD
+ * event. They're partitioned out and appended last in *both* orders instead: they have no place
+ * on the timeline, and "unknown at the end" is what a reader expects whichever direction they
+ * picked. [partition] preserves the input order within each half, so the stable-tie guarantee
+ * above still holds (also among the unknown-year events themselves).
  */
-fun List<HistoryEventUiModel>.sortedByOrder(order: SortOrder): List<HistoryEventUiModel> =
-    when (order) {
-        SortOrder.YEAR_ASCENDING -> sortedBy { it.year }
-        SortOrder.YEAR_DESCENDING -> sortedByDescending { it.year }
+fun List<HistoryEventUiModel>.sortedByOrder(order: SortOrder): List<HistoryEventUiModel> {
+    val (known, unknown) = partition { isKnownYear(it.year) }
+    val sortedKnown = when (order) {
+        SortOrder.YEAR_ASCENDING -> known.sortedBy { it.year }
+        SortOrder.YEAR_DESCENDING -> known.sortedByDescending { it.year }
     }
+    return sortedKnown + unknown
+}

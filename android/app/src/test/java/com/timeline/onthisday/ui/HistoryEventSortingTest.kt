@@ -1,5 +1,6 @@
 package com.timeline.onthisday.ui
 
+import com.timeline.onthisday.data.local.entity.UNKNOWN_YEAR
 import com.timeline.onthisday.data.settings.SortOrder
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -100,6 +101,41 @@ class HistoryEventSortingTest {
         val sorted = events.sortedByOrder(SortOrder.YEAR_DESCENDING)
 
         assertEquals(listOf(1L, 3L, 2L), sorted.map { it.id })
+    }
+
+    // --- 2026-12-02: unknown-year (UNKNOWN_YEAR = 0) events go last in both orders ---
+
+    private val mixed = listOf(
+        event(id = 1, year = 1969),
+        event(id = 2, year = UNKNOWN_YEAR, text = "first undated"),
+        event(id = 3, year = -44),
+        event(id = 4, year = 1),
+        event(id = 5, year = UNKNOWN_YEAR, text = "second undated"),
+        event(id = 6, year = -1)
+    )
+
+    @Test
+    fun ascending_bcBeforeAd_unknownLast() {
+        val sorted = mixed.sortedByOrder(SortOrder.YEAR_ASCENDING)
+
+        // -44 BC, 1 BC, AD 1, 1969, then the two undated events in their original order. A plain
+        // signed sort would have put both 0s between -1 and 1.
+        assertEquals(listOf(3L, 6L, 4L, 1L, 2L, 5L), sorted.map { it.id })
+    }
+
+    @Test
+    fun descending_adBeforeBc_unknownStillLast() {
+        val sorted = mixed.sortedByOrder(SortOrder.YEAR_DESCENDING)
+
+        assertEquals(listOf(1L, 4L, 6L, 3L, 2L, 5L), sorted.map { it.id })
+    }
+
+    @Test
+    fun allUnknown_keepsOriginalOrder() {
+        val events = listOf(event(id = 7, year = UNKNOWN_YEAR), event(id = 8, year = UNKNOWN_YEAR))
+
+        assertEquals(listOf(7L, 8L), events.sortedByOrder(SortOrder.YEAR_ASCENDING).map { it.id })
+        assertEquals(listOf(7L, 8L), events.sortedByOrder(SortOrder.YEAR_DESCENDING).map { it.id })
     }
 
     @Test
