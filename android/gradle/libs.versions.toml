@@ -18,7 +18,13 @@
 #   KSP 2.3.x is no longer tied to one Kotlin version. KSP2 needs Room >= 2.7 (2.6.1 predates
 #   KSP2 support); Moshi 1.15.1 codegen works under KSP2 as-is (generated adapters checked).
 # - agp 8.10.1 / Gradle 8.11.1 unchanged (compileSdk/targetSdk 36 work with them).
+# - r8 8.13.19 overrides the R8 bundled with AGP 8.10.1 (8.10.x), which can't parse Kotlin 2.3
+#   metadata ("WARNING: R8: An error occurred when parsing kotlin metadata" x many, and the metadata
+#   of kept/renamed classes isn't rewritten). developer.android.com/build/kotlin-support: Kotlin 2.3
+#   on AGP 8.2.2-8.13 requires R8 8.13.19. Wired in android/build.gradle.kts (buildscript classpath).
+#   Drop this override when AGP itself bundles R8 >= that (AGP 8.13+).
 agp = "8.10.1"
+r8 = "8.13.19"
 kotlin = "2.3.21"
 ksp = "2.3.11"
 coreKtx = "1.15.0"
@@ -57,6 +63,9 @@ playServicesAds = "25.5.0"
 userMessagingPlatform = "4.0.0"
 
 [libraries]
+# Build tooling (buildscript classpath only — see the r8 note in [versions])
+android-tools-r8 = { group = "com.android.tools", name = "r8", version.ref = "r8" }
+
 # AndroidX core / lifecycle / compose
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
